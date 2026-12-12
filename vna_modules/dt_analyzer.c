@@ -54,6 +54,28 @@ const dt_band_t dt_bands[DT_BAND_COUNT] = {
   { 968000000,  988000000, "ADS-B 978"},
   {1080000000, 1100000000, "ADS-B 1090"},
 #endif
+#ifdef DT_FV3
+  // NanoVNA-F V3 only (50 kHz to 6.3 GHz): Wi-Fi and the microwave amateur bands, then LF and MF.
+  // Wi-Fi comes first, so a frequency that is in both (2437 MHz, 5800 MHz) is named as Wi-Fi.
+  {2400000000ULL, 2500000000ULL, "Wi-Fi 2.4"},
+  {5150000000ULL, 5895000000ULL, "Wi-Fi 5"},
+  {2300000000ULL, 2450000000ULL, "13cm"},
+  {3300000000ULL, 3500000000ULL, "9cm"},
+  {5650000000ULL, 5925000000ULL, "5cm"},
+  // LTE / cellular, named by frequency class; each row spans the uplink and downlink of the 3GPP bands in it
+  { 617000000,  698000000, "LTE 600"},        // B71
+  { 698000000,  803000000, "LTE 700"},        // B12, B13, B14, B17, B28
+  { 791000000,  862000000, "LTE 800"},        // B20
+  { 814000000,  894000000, "LTE 850"},        // B5, B26
+  { 880000000,  960000000, "LTE 900"},        // B8
+  {1710000000U, 1880000000U, "LTE 1800"},     // B3 (and the AWS uplink, B4 / B66)
+  {1850000000U, 1995000000U, "LTE 1900"},     // B2, B25
+  {1920000000U, 2200000000U, "LTE 2100"},     // B1 (and the AWS downlink, B4 / B66)
+  {2496000000U, 2690000000U, "LTE 2600"},     // B7, B38, B41
+  {3400000000U, 3800000000U, "LTE 3500"},     // B42, B43, B48 (CBRS)
+  {    135700,     137800, "2200m"},
+  {    472000,     479000, "630m"},
+#endif
 };
 
 // Sparse ITU edge overrides (flash). Bands not listed keep dt_bands[] edges.

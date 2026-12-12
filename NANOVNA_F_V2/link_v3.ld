@@ -2,7 +2,7 @@
  * The size of the flash is not known, so nothing above the first 512 KB is used:
  *   0x08000000  64 KB   the U-disk bootloader (never touched)
  *   0x08010000  176 KB  the application (this image)
- *   0x0803C000  44 KB   DipStick's settings and calibrations (FLASH2_BASE in hw.h)
+ *   0x0803C000  46 KB   DipStick's settings and calibrations (FLASH2_BASE in hw.h)
  * The stock firmware's image covers all of this, so going back to stock replaces it.
  */
 MEMORY {

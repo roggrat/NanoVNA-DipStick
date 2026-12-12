@@ -27,11 +27,19 @@
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
 //------------------------------------------------------------------------------
+#ifdef DT_FV3
+typedef uint64_t freq_t;                    // the F V3 goes to 6.3 GHz: past what 32 bits hold
+#else
 typedef uint32_t freq_t;
+#endif
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
 #define SWEEP_POINTS_MIN 21
+#ifdef DT_FV3
+#define SAVEAREA_MAX 7                      // six calibration ranges and "this band only"
+#else
 #define SAVEAREA_MAX 5
+#endif
 #define TRACES_MAX 4
 #define LCD_WIDTH 480                       // the layout grid on its side: touch_position() answers in this
 #define LCD_HEIGHT 320
@@ -39,6 +47,8 @@ typedef uint32_t systime_t;
 #define FREQUENCY_MIN 50000U
 #ifdef DT_F1
 #define FREQUENCY_MAX 1300000000U   // original NanoVNA-F: Si5351 harmonics
+#elif defined(DT_FV3)
+#define FREQUENCY_MAX 6300000000ULL // the range the F V3's stock firmware offers
 #else
 #define FREQUENCY_MAX 3000000000U
 #endif
@@ -98,7 +108,14 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 
 // Bands, modes and results: as in nanovna.h
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
+#ifdef DT_FV3
+#define DT_BAND_COUNT     43   // the 26 below, then Wi-Fi and microwave, LTE, then LF and MF
+#define DT_BAND_UW_FIRST   26
+#define DT_BAND_LTE_FIRST  31
+#define DT_BAND_LF_FIRST   41
+#else
 #define DT_BAND_COUNT     26   // with ADS-B 978 and 1090
+#endif
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
@@ -132,7 +149,20 @@ float dt_port_z(void);
 #define FV2_MAGIC      0x44543246u                  // "F2TD"
 #define CONFIG_ADDR    (FLASH2_BASE)                // 1 sector
 #define RESULTS_ADDR   (FLASH2_BASE + 0x0800u)      // 1 sector: saved results
-#define SLOT_ADDR(i)   (FLASH2_BASE + 0x1000u + (uint32_t)(i) * 0x2000u)   // 4 sectors a calibration
+#ifdef DT_FV3
+// F V3: seven calibrations have to fit under the stock firmware's settings at 0x08048000. One port
+// needs three of the five tables (LOAD, OPEN, SHORT, which become the three error terms), and
+// three fit three sectors. Frequencies are 64 bits wide here, so these records get their own mark:
+// one saved by an earlier build is not read as if it were laid out this way.
+#define CAL_TABLES     3
+#define SLOT_SIZE      0x1800u
+#define CAL_MAGIC      0x44543347u                  // "G3TD"
+#else
+#define CAL_TABLES     5
+#define SLOT_SIZE      0x2000u                      // 4 sectors a calibration
+#define CAL_MAGIC      FV2_MAGIC
+#endif
+#define SLOT_ADDR(i)   (FLASH2_BASE + 0x1000u + (uint32_t)(i) * SLOT_SIZE)
 #define DT_RESULTS_SIZE 0x800
 
 typedef struct {
@@ -140,10 +170,11 @@ typedef struct {
   freq_t _cal_frequency0, _cal_frequency1, _frequency0, _frequency1;
   uint16_t _cal_status, _sweep_points, _cal_sweep_points;
   uint8_t _reserved, _spare;
-  float _cal_data[5][SWEEP_POINTS_MAX][2];
+  float _cal_data[CAL_TABLES][SWEEP_POINTS_MAX][2];
   uint32_t checksum;
 } properties_t;
-_Static_assert(sizeof(properties_t) <= 0x2000, "a calibration fits its four sectors");
+_Static_assert(sizeof(properties_t) <= SLOT_SIZE, "a calibration fits its sectors");
+_Static_assert(0x1000u + SAVEAREA_MAX * SLOT_SIZE <= FLASH2_SIZE, "the calibrations fit the space kept for them");
 
 typedef struct {
   uint32_t magic;
@@ -192,15 +223,15 @@ static void config_load(void) {
 static const properties_t *get_properties(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return NULL;
   const properties_t *p = (const properties_t *)SLOT_ADDR(id);
-  if (p->magic != FV2_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
+  if (p->magic != CAL_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
   return p;
 }
 static bool caldata_verify(int id) { return get_properties(id) != NULL; }
 static int caldata_save(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return -1;
-  current_props.magic = FV2_MAGIC;
+  current_props.magic = CAL_MAGIC;
   current_props.checksum = checksum(&current_props, offsetof(properties_t, checksum));
-  return flash2_erase(SLOT_ADDR(id), 0x2000) && flash2_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
+  return flash2_erase(SLOT_ADDR(id), SLOT_SIZE) && flash2_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
 }
 static int load_properties(int id) {
   const properties_t *p = get_properties(id);
@@ -280,10 +311,10 @@ static void cal_interpolate(freq_t f, float c[3][2]) {
   if (n < 2 || f <= cal_frequency0) i = 0;
   else if (f >= cal_frequency1) { i = n - 2; t = 1; }
   else {
-    uint32_t span = cal_frequency1 - cal_frequency0;
+    freq_t span = cal_frequency1 - cal_frequency0;
     uint64_t pos = (uint64_t)(f - cal_frequency0) * (uint32_t)(n - 1);
     i = (int)(pos / span);
-    t = (float)(uint32_t)(pos % span) / (float)span;
+    t = (float)(freq_t)(pos % span) / (float)span;
     if (i > n - 2) { i = n - 2; t = 1; }
   }
   for (int k = 0; k < 3; k++)
@@ -614,7 +645,7 @@ __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
 // It stays up until the middle key is pressed, and shows which keys it sees held. This is the
 // screen to photograph when something does not work. (The right key at power-on is taken: it
 // picks the second register set for screens that answer 00 80 00.)
-#define FV3_CHECK_HZ {100000u, 10000000u, 145000000u, 1000000000u, 2450000000u}
+#define FV3_CHECK_HZ {100000u, 10000000u, 145000000u, 1000000000u, 2450000000u, 5800000000ull}
 static int fv3_check_keys(int y) {
   static const char *const name[3] = {"left PC9", "middle PC8", "right PC7"};
   static const int16_t at[3] = {140, 240, 365};

@@ -193,12 +193,13 @@ static const struct { uint16_t lo, hi; uint8_t c0, c1; uint16_t a0, a1; } lmx_co
   {3200, 3650, 131, 19, 138, 137}, {3650, 4200, 143, 25, 162, 142}, {4200, 4650, 135, 34, 126, 114},
   {4650, 5200, 136, 25, 195, 172}, {5200, 5750, 133, 20, 190, 163}, {5750, 6400, 151, 27, 256, 204},
 };
-static void lmx_tune(int dev, uint32_t f) {
+static void lmx_tune(int dev, uint64_t f) {
   static const uint8_t code[8] = {0, 1, 3, 5, 7, 9, 12, 14};   /* output divider 2, 4, ... 256 */
+  int direct = f > 3200000000ull;                   /* above 3.2 GHz the oscillator goes straight out, as in the stock firmware */
   int k = 7;                                        /* the largest divider that keeps the oscillator at or under 6.4 GHz */
-  while (k > 0 && ((uint64_t)f << (k + 1)) > 6400000000ull) k--;
-  uint64_t vco = (uint64_t)f << (k + 1);
-  if (vco > 6400000000ull) vco = 6400000000ull;     /* above 3.2 GHz out: not used by DipStick */
+  while (k > 0 && (f << (k + 1)) > 6400000000ull) k--;
+  uint64_t vco = direct ? f : f << (k + 1);
+  if (vco > 6400000000ull) vco = 6400000000ull;     /* the chip's limit: 6.3 GHz plus 44.99 MHz stays under it */
   int c = 0;
   while (c < 5 && vco > (uint64_t)lmx_core[c].hi * 1000000u) c++;
   uint64_t lo = (uint64_t)lmx_core[c].lo * 1000000u, span = (uint64_t)(lmx_core[c].hi - lmx_core[c].lo) * 1000000u;
@@ -207,8 +208,8 @@ static void lmx_tune(int dev, uint32_t f) {
   uint32_t amp = lmx_core[c].a0 - (uint32_t)((lmx_core[c].a0 - lmx_core[c].a1) * pos / span);
   uint32_t n = (uint32_t)(vco / XTAL), num = (uint32_t)(vco % XTAL);
   lmx_write(dev, 0x4E0000 | (cap << 1) | 1);
-  lmx_write(dev, 0x4B0800 | (uint32_t)code[k] << 6);
-  lmx_write(dev, 0x2DC61F);
+  lmx_write(dev, 0x4B0800 | (direct ? 0u : (uint32_t)code[k] << 6));
+  lmx_write(dev, direct ? 0x2DCE1F : 0x2DC61F);     /* which of the two takes the output: divider or oscillator */
   lmx_write(dev, 0x2B0000 | (num & 0xFFFF));
   lmx_write(dev, 0x2A0000 | (num >> 16));
   lmx_write(dev, 0x273600);
@@ -217,7 +218,7 @@ static void lmx_tune(int dev, uint32_t f) {
   lmx_write(dev, 0x144048 | (uint32_t)(c + 1) << 11);
   lmx_write(dev, 0x110000 | amp);
   lmx_write(dev, 0x2C0FA3);
-  lmx_write(dev, 0x2C0AA3);                         /* output on, the level stock uses below 3.7 GHz */
+  lmx_write(dev, f < 3700000000ull ? 0x2C0AA3 : 0x2C0FA3);   /* output on, at the level stock uses below and from 3.7 GHz */
   lmx_write(dev, 0x00201C);                         /* start the chip's calibration */
 }
 
@@ -246,7 +247,7 @@ static void max_tune(int n, uint32_t steps, int d) {
 }
 
 /* ---------------- tuning ---------------- */
-static void v3_tune(uint32_t f) {
+static void v3_tune(uint64_t f) {
   static const uint8_t pd[3] = {0x80, 0x80, 0x80};
   /* MAX type: neither synth can make every frequency, and the receiver only hears the test signal
      when the two are exactly 44.99 MHz apart. So put the first mixer signal (synth 2) on its nearest
@@ -257,10 +258,10 @@ static void v3_tune(uint32_t f) {
      frequency asked for to 10 kHz, as this file did before, put a 137 kHz request on 140 kHz.) */
   int d2 = 0;
   uint32_t s2 = 0;
-  uint64_t f128 = (uint64_t)f * 128u;                /* the test signal, in 1/128 Hz */
+  uint64_t f128 = f * 128u;                          /* the test signal, in 1/128 Hz */
   if (!is_lmx) {
-    d2 = max_div((uint64_t)(f + IF1_HZ) * 128u);
-    s2 = (uint32_t)((((uint64_t)(f + IF1_HZ) << d2) + MAX_STEP / 2) / MAX_STEP);
+    d2 = max_div((f + IF1_HZ) * 128u);
+    s2 = (uint32_t)((((f + IF1_HZ) << d2) + MAX_STEP / 2) / MAX_STEP);
     f128 = (((uint64_t)s2 * MAX_STEP * 128u) >> d2) - (uint64_t)IF1_HZ * 128u;
   }
   if (f < LOW_LIMIT) {
@@ -290,7 +291,7 @@ int main(int argc, char **argv) {                   /* v3check <lmx 0|1> <Hz> | 
     si_init(0); si_init(1);
     if (is_lmx) lmx_init(); else max_init();
     si_lo2();
-  } else v3_tune((uint32_t)strtoul(argv[2], 0, 10));
+  } else v3_tune(strtoull(argv[2], 0, 10));
   return 0;
 }
 #else
@@ -424,9 +425,9 @@ int rf_init(void) {
 int rf_v3_lmx(void) { return is_lmx; }
 int rf_v3_gain(void) { return gain; }
 
-void rf_set_freq(uint32_t f) {
+void rf_set_freq(uint64_t f) {
   static int8_t mode = -1;                           /* 0 = Si5351, 1 = synthesizer */
-  static uint32_t last;
+  static uint64_t last;
   if (f == last && mode >= 0) return;                /* already there (one-frequency modes) */
   last = f;
   int m = f >= LOW_LIMIT;

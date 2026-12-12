@@ -74,7 +74,10 @@ void spi_flash_read(uint32_t addr, uint8_t *buf, uint32_t len);
 /* One band of screen pixels, w x h at (x, y); each pixel has its two bytes swapped (as the SPI screens want) */
 void lcd_blit_swapped(int x, int y, int w, int h, const uint16_t *px);
 /* Where settings and calibrations live, 2 KB sectors. Both return 1 when the flash reads back right. */
-#if defined(DT_FV2_REVC) || defined(DT_FV3)
+#if defined(DT_FV3)
+#define FLASH2_BASE   0x0803C000u       /* no second bank: the space after the program (see link_v3.ld) */
+#define FLASH2_SIZE   0xB800u           /* just what dipstick.c uses (seven calibrations); the stock settings start at 0x08048000 */
+#elif defined(DT_FV2_REVC)
 #define FLASH2_BASE   0x0803C000u       /* no second bank: the space after the program (see link_revc.ld) */
 #define FLASH2_SIZE   0xB000u           /* just what dipstick.c uses; the stock settings start at 0x08048000 */
 #else

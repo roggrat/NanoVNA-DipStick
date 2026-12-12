@@ -37,8 +37,14 @@ void lcd_set_flip(bool flip);
 #define DT_BAND_MASK     0x1F
 #define DT_BAND_VF_MASK  0x60
 #define DT_BAND_ITU1     0x80
+#ifdef DT_FV3
+// More than 31 bands here, which five bits cannot number: the last band used has the port's fourth settings byte to itself
+#define DT_BAND_NUM      (config._reserved[3])
+#define DT_SET_BAND(n)   (config._reserved[3] = (uint8_t)(n))
+#else
 #define DT_BAND_NUM      (DT_CFG_BAND & DT_BAND_MASK)
 #define DT_SET_BAND(n)   (DT_CFG_BAND = (uint8_t)((DT_CFG_BAND & ~DT_BAND_MASK) | ((n) & DT_BAND_MASK)))
+#endif
 #define DT_FLAG_CLASSIC  DT_FLAG_ITU0   // old name kept for the sim's legacy-flag test
 // Theme byte: low nibble theme, high nibble Cable Check coax type
 #define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
@@ -82,7 +88,7 @@ enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
-#define DT_FV2_VERSION "V0.2"
+#define DT_FV2_VERSION "V0.6"
 #define DT_FV2_NAME "NanoVNA-F V3 port "
 #elif defined(DT_F1)              // original NanoVNA-F: its own version number (the same number is in NANOVNA_F/Makefile)
 #undef DT_FV2_VERSION
@@ -143,15 +149,26 @@ typedef struct { const char *name, *span; freq_t lo, hi; uint8_t slot; } dt_calr
 static const dt_calrange_t dt_cal_ranges[] = {
   {"HF ALL",    "1.5\x83" "31 MHz",    1500000,   31000000, 0},
   {"VHF/UHF",   "45\x83" "475 MHz",   45000000,  475000000, 1},
+#ifdef DT_FV3
+  {"LTE/LoRa",  "475\x83" "1000 MHz", 475000000, 1000000000, 2},   // from where VHF/UHF ends, for LTE 600 and 700
+#else
   {"LoRa/33cm", "800\x83" "1000 MHz", 800000000, 1000000000, 2},
+#endif
 #ifdef DT_V2
 #ifdef DT_F1
   {"1-1.3 GHz", "1\x83" "1.3 GHz",     1000000000U, 1300000000U, 3},   // original NanoVNA-F: 23cm and ADS-B 1090
 #else
   {"1-3 GHz",   "1\x83" "3 GHz",       1000000000U, 3000000000U, 3},   // 23cm, ADS-B, 2.4 GHz
 #endif
+#ifdef DT_FV3
+  {"3-6.3 GHz", "3\x83" "6.3 GHz",     3000000000ULL, 6300000000ULL, 4},   // 9cm, 5cm, 5 GHz Wi-Fi
+  {"LF/MF",     "50\x83" "1500 kHz",   50000, 1500000, 5},                 // 2200m, 630m
+};
+#define DT_CAL_PRESETS 6
+#else
 };
 #define DT_CAL_PRESETS 4
+#endif
 #define DT_CAL_BAND_SLOT (SAVEAREA_MAX - 1)   // "This band only" (5 slots on the SAA-2N)
 #else
 };
@@ -162,9 +179,18 @@ static const struct { const char *name, *span; uint8_t first, count; } dt_groups
   {"HF",             "160m\x83" "10m",   DT_BAND_HF_FIRST,   DT_BAND_VU_FIRST - DT_BAND_HF_FIRST},
   {"VHF / UHF",      "6m\x83" "23cm",    DT_BAND_VU_FIRST,   DT_BAND_LORA_FIRST - DT_BAND_VU_FIRST},
   {"LoRa / ISM",     "433 \x80 868 \x80 915", DT_BAND_LORA_FIRST, DT_BAND_SVC_FIRST - DT_BAND_LORA_FIRST},
+#ifdef DT_FV3
+  {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_UW_FIRST - DT_BAND_SVC_FIRST},
+  {"Wi-Fi / Microwave", "Wi-Fi \x80 13cm\x83" "5cm", DT_BAND_UW_FIRST, DT_BAND_LTE_FIRST - DT_BAND_UW_FIRST},
+  {"LTE / Cellular", "600\x83" "3500",  DT_BAND_LTE_FIRST, DT_BAND_LF_FIRST - DT_BAND_LTE_FIRST},
+  {"LF / MF",        "2200m \x80 630m", DT_BAND_LF_FIRST, DT_BAND_COUNT - DT_BAND_LF_FIRST},
+};
+#define DT_GROUPS 7
+#else
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
 #define DT_GROUPS 4
+#endif
 
 #define DT_MULTI_MAX 10
 static struct {
@@ -219,6 +245,29 @@ static const freq_t dt_tune_steps[] = {100, 1000, 10000, 100000, 1000000};
 static dt_model_t M;
 static char dt_cal_name[12];
 static char dt_multi_txt[DT_MULTI_MAX][20];
+#ifdef DT_FV3
+// "14" "14.35 MHz", "135.7" "137.8 kHz": a band's edges for its row in the band list
+static char dt_band_sub[DT_MULTI_MAX][24];
+static char *dt_fmt_trim(char *p, freq_t hz, uint32_t unit) {       // hz in units of `unit`, up to 4 decimals, no trailing zeros
+  p = dt_fmt_uint(p, (uint32_t)(hz / unit));
+  uint32_t frac = (uint32_t)((hz % unit) * 10000u / unit);
+  if (frac) {
+    char d[4] = {(char)('0' + frac / 1000), (char)('0' + frac / 100 % 10), (char)('0' + frac / 10 % 10), (char)('0' + frac % 10)};
+    int n = 4; while (d[n - 1] == '0') n--;
+    *p++ = '.'; for (int i = 0; i < n; i++) *p++ = d[i];
+  }
+  return p;
+}
+static void dt_fmt_range(char *t, freq_t lo, freq_t hi) {
+  uint32_t unit = hi < 1000000u ? 1000u : 1000000u;
+  t = dt_fmt_trim(t, lo, unit); *t++ = '\x83'; t = dt_fmt_trim(t, hi, unit);
+  strcpy(t, unit == 1000u ? " kHz" : " MHz");
+}
+// What each group holds and where it lies, for the group list
+static const char *const dt_group_sub[] = {"160m\x83" "10m", "6m\x83" "23cm", NULL, NULL, "2.4, 5 GHz, 13\x83" "5cm", NULL, "2200m, 630m"};
+static const char *const dt_group_hz[]  = {"1.8\x83" "29.7 MHz", "50\x83" "1300 MHz", "433 \x80 868 \x80 915 MHz", "Air \x80 Marine \x80 GMRS \x80 CB",
+                                           "2300\x83" "5925 MHz", "617\x83" "3800 MHz", "136\x83" "479 kHz"};
+#endif
 
 bool dt_ui_active(void) { return U.active; }
 
@@ -321,7 +370,11 @@ void dt_ui_redraw(void) { U.dirty = true; }
 // built in spi_buffer, which is free outside of drawing.
 //------------------------------------------------------------------------------
 #define DT_SAVED_MAX   10
+#ifdef DT_FV3
+#define DT_SAVED_MAGIC 0xD75Bu          // records with 64-bit frequencies (F V3, V0.5 on)
+#else
 #define DT_SAVED_MAGIC 0xD75Au
+#endif
 typedef struct {
   uint16_t magic, seq;
   uint8_t band, curve_n;
@@ -575,6 +628,9 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_LIST; M.title = "MULTI-BAND SCAN";
     for (int i = 0; i < U.multi_n; i++) {
       M.items[i].label = dt_bands[first + i].name;
+#ifdef DT_FV3
+      dt_fmt_range(dt_band_sub[i], dt_band_lo(first + i), dt_band_hi(first + i)); M.items[i].sub = dt_band_sub[i];
+#endif
       char *t = dt_multi_txt[i];
       switch (U.multi_state[i]) {
         case 1: {
@@ -598,13 +654,20 @@ static void dt_build_model(void) {
     }
     M.n_items = U.multi_n;
     M.note = U.multi_busy ? "Scanning, one band at a time..." :
-             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other.";
+             "Best SWR and its frequency in MHz. Select a band to tune it. GROUP picks HF, VHF/UHF, LoRa or other."
+#ifdef DT_FV3
+             " Wi-Fi / Microwave, LTE and LF / MF follow."
+#endif
+             ;
     dt_set_keys("MENU", "GROUP", "SCAN", "OPEN");
     break;
   }
   case V_GROUPS:
     M.screen = DT_SCR_LIST; M.title = "BANDS";
     for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
+#ifdef DT_FV3
+    for (int i = 0; i < DT_GROUPS; i++) { M.items[i].sub = dt_group_sub[i]; M.items[i].value = dt_group_hz[i]; }
+#endif
     M.n_items = DT_GROUPS;
     M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
     dt_set_keys(dt_band >= 0 ? "BACK" : "MENU", "UP", "DOWN", "SELECT");
@@ -615,6 +678,9 @@ static void dt_build_model(void) {
     for (int i = 0; i < n && i < DT_LIST_MAX; i++) {
       int slot = dt_band_cal_slot(first + i);
       M.items[i].label = dt_bands[first + i].name;
+#ifdef DT_FV3
+      if (i < DT_MULTI_MAX) { dt_fmt_range(dt_band_sub[i], dt_band_lo(first + i), dt_band_hi(first + i)); M.items[i].sub = dt_band_sub[i]; }
+#endif
       M.items[i].value = slot >= 0 ? dt_slot_name(slot) : "NO CAL";
       M.items[i].value_warn = slot < 0;
     }
@@ -631,6 +697,11 @@ static void dt_build_model(void) {
     M.items[3].label = "1 to 1.3 GHz";
 #else
     M.items[3].label = "1 to 3 GHz";
+#endif
+#ifdef DT_FV3
+    M.items[2].label = "LTE low / LoRa";
+    M.items[3].label = "LTE / Wi-Fi 2.4 / 23cm"; M.items[4].label = "Wi-Fi 5 / 9cm / 5cm"; M.items[5].label = "LF / MF";
+    M.items[3].value = "1\x83" "3 GHz"; M.items[4].value = "3\x83" "6.3 GHz";
 #endif
 #endif
     M.n_items = DT_CAL_PRESETS;
@@ -735,7 +806,7 @@ static void dt_build_model(void) {
     M.uncal = U.tune_cal < 0;
     for (int b = 0; b < DT_BAND_COUNT; b++)
       if (U.tune_f >= dt_band_lo(b) && U.tune_f <= dt_band_hi(b)) { M.band = dt_bands[b].name; break; }
-    M.tune_f = U.tune_f; M.tune_step = dt_tune_steps[U.tune_step];
+    M.tune_f = U.tune_f; M.tune_step = (uint32_t)dt_tune_steps[U.tune_step];
     if (U.tune_have) {
       M.flags = DTM_VALID | (U.tune_swr > 50.0f || U.tune_swr != U.tune_swr ? DTM_OPEN : 0);
       M.swr = U.tune_swr; M.r = U.tune_r; M.x = U.tune_x;
@@ -1489,7 +1560,14 @@ static int dt_band_step_target(int dir) {
   int first, end;
   if (dt_band < DT_BAND_LORA_FIRST)     { first = DT_BAND_HF_FIRST;   end = DT_BAND_LORA_FIRST; }
   else if (dt_band < DT_BAND_SVC_FIRST) { first = DT_BAND_LORA_FIRST; end = DT_BAND_SVC_FIRST; }
+#ifdef DT_FV3                             // the F V3's extra groups each step among themselves too
+  else if (dt_band < DT_BAND_UW_FIRST)  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_UW_FIRST; }
+  else if (dt_band < DT_BAND_LTE_FIRST) { first = DT_BAND_UW_FIRST;   end = DT_BAND_LTE_FIRST; }
+  else if (dt_band < DT_BAND_LF_FIRST)  { first = DT_BAND_LTE_FIRST;  end = DT_BAND_LF_FIRST; }
+  else                                  { first = DT_BAND_LF_FIRST;   end = DT_BAND_COUNT; }
+#else
   else                                  { first = DT_BAND_SVC_FIRST;  end = DT_BAND_COUNT; }
+#endif
   freq_t cur = dt_band_lo(dt_band);
   int best = -1;
   for (int b = first; b < end; b++) {
@@ -1658,7 +1736,7 @@ static freq_t dt_kp_value(uint32_t unit) {
   }
   if (!digits) return 0;
   uint64_t hz = whole * unit + frac * unit / div;
-  return hz > 0xFFFFFFFFULL ? 0 : (freq_t)hz;
+  return hz > (uint64_t)(freq_t)-1 ? 0 : (freq_t)hz;
 }
 
 static void dt_kp_enter(uint32_t unit) {
@@ -1671,6 +1749,13 @@ static void dt_kp_enter(uint32_t unit) {
     return;
   }
   if (!U.kp[0]) { dt_go(V_TUNE, 0); return; }      // nothing typed: back unchanged
+#ifdef DT_FV3
+  if (f < FREQUENCY_MIN || f > FREQUENCY_MAX) {
+    U.kp_err = f && f < FREQUENCY_MIN ? "Too low: 50 kHz or more" : "Too high: 6300 MHz at most";
+    U.dirty = true;
+    return;
+  }
+#endif
   if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
 #ifdef DT_V2
     U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
