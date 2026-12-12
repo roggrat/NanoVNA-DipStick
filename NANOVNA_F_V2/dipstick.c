@@ -609,6 +609,81 @@ __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
 }
 #endif
 
+#ifdef DT_FV3
+// Left key held at power-on: what this firmware finds on the board, with nothing to calibrate first.
+// It stays up until the middle key is pressed, and shows which keys it sees held. This is the
+// screen to photograph when something does not work. (The right key at power-on is taken: it
+// picks the second register set for screens that answer 00 80 00.)
+#define FV3_CHECK_HZ {100000u, 10000000u, 145000000u, 1000000000u, 2450000000u}
+static int fv3_check_keys(int y) {
+  static const char *const name[3] = {"left PC9", "middle PC8", "right PC7"};
+  static const int16_t at[3] = {140, 240, 365};
+  int k = buttons();
+  for (int i = 0; i < 3; i++) text(at[i], y, &dt_font_body, k & (1 << i) ? C_GOOD : C_MUTED, C_BG, 0, name[i]);
+  return k;
+}
+static void fv3_board_check(int rf) {
+  static const freq_t at[] = FV3_CHECK_HZ;
+  enum { ROWS = sizeof at / sizeof at[0] };
+  char b[64], *p;
+  int y = 150;
+  fill(0, 0, LCD_W, LCD_H, C_BG);
+  text(LCD_W / 2, 90, &dt_font_big, C_ACCENT, C_BG, 1, "NanoVNA-F V3 board check");
+#define LINE(col, str) do { text(30, y, &dt_font_body, col, C_BG, 0, str); y += 34; } while (0)
+  LINE(C_TEXT, rf_v3_lmx() ? "Synthesizers: LMX type (PC12 high)" : "Synthesizers: MAX type (PC12 low)");
+  p = b; p += strlen(strcpy(p, "Screen ID: "));
+  for (int i = 0; i < 3; i++) { p = fmt_hex(p, lcd_id[i], 2); *p++ = ' '; }
+  strcpy(p, lcd_alt ? " (right key held)" : "");
+  LINE(C_TEXT, b);
+  LINE(rf & RF_SI5351_FOUND ? C_GOOD : C_BAD, rf & RF_SI5351_FOUND ? "Si5351 A (low-band source): answers" : "Si5351 A (low-band source): NO ANSWER");
+  LINE(rf & RF_LO2_FOUND ? C_GOOD : C_BAD, rf & RF_LO2_FOUND ? "Si5351 B (second mixer): answers" : "Si5351 B (second mixer): NO ANSWER");
+  LINE(rf & RF_ADC_RUNNING ? C_GOOD : C_BAD, rf & RF_ADC_RUNNING ? "Receiver sampling: running" : "Receiver sampling: NOT RUNNING");
+  y += 10;
+  LINE(C_MUTED, "Signal level, dB below full scale (g = gain step):");
+  static const int16_t col[3] = {260, 360, 460};
+  static const char *const head[3] = {"reference", "port 1", "port 2"};
+  for (int k = 0; k < 3; k++) text(col[k], y, &dt_font_body, C_MUTED, C_BG, 2, head[k]);
+  y += 34;
+  const int ky = y + 34 * ROWS + 20;
+  text(30, ky, &dt_font_body, C_MUTED, C_BG, 0, "Keys held:");
+  text(LCD_W / 2, 750, &dt_font_body, C_MUTED, C_BG, 1, "Press the middle key to carry on.");
+  int seen_up = 0, go = 0;                  // the middle key counts only after all keys were let go once
+  while (!go) {
+    for (int i = 0; i < ROWS && (rf & RF_ADC_RUNNING) && !go; i++) {
+      rf_meas_t m;
+      cf_t p2;
+      int yy = y + 34 * i;
+      rf_set_freq(at[i]);
+      rf_measure(&m, 1500);
+      rf_v3_port2(&p2, 1500);
+      const cf_t *z[3] = {&m.ref, &m.dut, &p2};
+      fill(0, yy, LCD_W, 30, C_BG);
+      if (at[i] < 1000000u) { p = fmt_int(b, (int32_t)(at[i] / 1000u)); p += strlen(strcpy(p, " kHz  g")); }
+      else { p = fmt_int(b, (int32_t)(at[i] / 1000000u)); p += strlen(strcpy(p, " MHz  g")); }
+      p = fmt_int(p, rf_v3_gain()); *p = 0;
+      text(30, yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 0, b);
+      for (int k = 0; k < 3; k++) {
+        fmt_fix(b, (int32_t)(rf_level_db(z[k], 1500) * 10.0f), 1);
+        text(col[k], yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 2, b);
+      }
+      int k = fv3_check_keys(ky);
+      if (!k) seen_up = 1;
+      if (seen_up && (k & BTN_MID)) go = 1;
+    }
+    for (int n = 0; n < 10 && !go; n++) {
+      int k = fv3_check_keys(ky);
+      if (!k) seen_up = 1;
+      if (seen_up && (k & BTN_MID)) go = 1;
+      delay_ms(20);
+    }
+  }
+  while (buttons() & BTN_MID) delay_ms(10);
+  delay_ms(50);
+  fill(0, 0, LCD_W, LCD_H, C_BG);
+#undef LINE
+}
+#endif
+
 int main(void) {
   __asm volatile ("cpsid i");
   for (int n = 0; n < 3; n++) { NVIC_ICER(n) = 0xFFFFFFFF; NVIC_ICPR(n) = 0xFFFFFFFF; }
@@ -621,6 +696,9 @@ int main(void) {
   time_init();
   bat_init();
   touch_init();
+#ifdef DT_FV3
+  int keys0 = buttons();                    // the left key held at power-on asks for the board check
+#endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
   text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
@@ -630,7 +708,8 @@ int main(void) {
   text(LCD_W / 2, 440, &dt_font_body, C_MUTED, C_BG, 1, "Experimental build for the NanoVNA-F V3");
   text(LCD_W / 2, 466, &dt_font_body, C_TEXT, C_BG, 1, rf_v3_lmx() ? "Synthesizers: LMX type" : "Synthesizers: MAX type");
   if (!(rf & RF_SI5351_FOUND)) text(LCD_W / 2, 492, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer");
-  delay_ms(3000);
+  if ((keys0 | buttons()) & BTN_LEFT) fv3_board_check(rf);
+  else delay_ms(3000);
 #endif
 #ifdef DT_F1                                // never run on a real unit: say so, for reports
   text(LCD_W / 2, 440, &dt_font_body, C_MUTED, C_BG, 1, "Experimental build for the original NanoVNA-F");

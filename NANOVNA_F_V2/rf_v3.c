@@ -411,7 +411,7 @@ int rf_init(void) {
   if (is_lmx) { PIN_HI(GPIOE, 3); PIN_HI(GPIOE, 2); }       /* chip selects idle high */
   int flags = 0;
   if (si_init(0)) flags |= RF_SI5351_FOUND;
-  si_init(1);
+  if (si_init(1)) flags |= RF_LO2_FOUND;
   if (is_lmx) lmx_init(); else max_init();
   si_lo2();
   delay_ms(100);
@@ -422,6 +422,7 @@ int rf_init(void) {
 }
 
 int rf_v3_lmx(void) { return is_lmx; }
+int rf_v3_gain(void) { return gain; }
 
 void rf_set_freq(uint32_t f) {
   static int8_t mode = -1;                           /* 0 = Si5351, 1 = synthesizer */
@@ -464,6 +465,17 @@ static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi) {
 void rf_measure(rf_meas_t *m, uint32_t n) {
   m->ok = measure_pair(&m->ref, &m->dut, n, &m->lo, &m->hi);
   m->aux = m->ref;                                   /* no internal standard known on this board */
+}
+
+/* Port 2, for the board check: the switch pins as the stock firmware sets them for its port 2
+   reading (PC3 low, PC4, PC5, PA1 and PA5 high). DipStick measures on port 1 only; the next
+   reading through measure_pair() puts the switches back. */
+void rf_v3_port2(cf_t *z, uint32_t n) {
+  PIN_LO(GPIOC, 3);
+  PIN_HI(GPIOC, 5); PIN_HI(GPIOA, 1); PIN_HI(GPIOA, 5); PIN_HI(GPIOC, 4);
+  rd = adc_wr();
+  adc_skip(SETTLE); adc_acc(n, z, 0, 0);
+  sw_bridge(SW_REF);
 }
 
 int rf_measure_s11(cf_t *g, uint32_t n) {
