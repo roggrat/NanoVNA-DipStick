@@ -264,14 +264,21 @@ static void v3_tune(uint64_t f) {
     s2 = (uint32_t)((((f + IF1_HZ) << d2) + MAX_STEP / 2) / MAX_STEP);
     f128 = (((uint64_t)s2 * MAX_STEP * 128u) >> d2) - (uint64_t)IF1_HZ * 128u;
   }
+  static uint8_t max1_off;                           /* MAX type: synth 1 has been switched off for the low band */
   if (f < LOW_LIMIT) {
     if (is_lmx) lmx_off();
+    else if (!max1_off) {                            /* synth 1 is not the source here: off, with the two words the stock firmware sends */
+      max_write(0, 0x00000000);
+      max_write(0, 0x00000004);
+      max1_off = 1;
+    }
     si_w(0, 3, 0xFE);
     si_wn(0, 17, pd, 3);
     si_low((uint32_t)f128);
     if (is_lmx) lmx_tune(2, f + IF1_HZ);
     else max_tune(1, s2, d2);
   } else {
+    max1_off = 0;                                    /* max_tune() below sends registers 2, 4 and 0, which turns it on again */
     si_w(0, 3, 0xFE);
     si_wn(0, 17, pd, 3);
     if (is_lmx) { lmx_tune(1, f); lmx_tune(2, f + IF1_HZ); }
@@ -434,8 +441,9 @@ void rf_set_freq(uint64_t f) {
   v3_tune(f);
   PIN_LO(GPIOE, 0);
   PIN_SET(GPIOA, 7, m);
-  /* settling: the synthesizers re-tune their oscillator each time */
-  delay_ms(m != mode ? 30 : 6);
+  /* settling: the synthesizers re-tune their oscillator each time. (The stock firmware waits 1 ms.
+     MAX type: 3 ms is what the port that ran on a Rev.B unit before this one used, on every band.) */
+  delay_ms(m != mode ? 30 : is_lmx ? 6 : 3);
   mode = (int8_t)m;
 }
 
