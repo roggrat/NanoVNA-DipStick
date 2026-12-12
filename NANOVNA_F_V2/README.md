@@ -180,11 +180,17 @@ Before you try it:
   to stock. The bootloader is not touched. Both directions worked on the unit
   tested.
 - Your stock settings and calibrations live in files on the unit's drive and are
-  left alone. DipStick keeps its own at `0x0803C000` to `0x08046FFF`, inside the
+  left alone. DipStick keeps its own at `0x0803C000` to `0x080477FF`, inside the
   program area, so going back to stock and then to DipStick again starts fresh.
-- Range is 50 kHz to 3 GHz for now, reflection (port 1) only, like the F V2 port.
+- Range is 50 kHz to 6.3 GHz from V0.6 on (3 GHz before), reflection (port 1)
+  only, like the F V2 port. The stock firmware covers the same range.
 - The start screen says which synthesizers it found (`LMX type` or `MAX type`).
-  On MAX-type boards frequencies are rounded to 10 kHz, as those chips step.
+  LMX-type boards tune in 1 Hz steps. On MAX-type boards the test signal lands
+  within half a synthesizer step of the frequency asked for: 5 kHz from
+  2955 MHz up, less in proportion lower down (78 Hz at 14 MHz, 39 Hz below
+  1.88 MHz). Up to V0.2 every frequency was rounded to 10 kHz there.
+- Hold the **left key** while switching on for the board check screen (V0.6):
+  see below.
 - The backlight runs at full brightness, and the buzzer is not used.
 - The picture fills the panel: 480 x 798 of its 480 x 800 pixels.
 - Calibrate before you judge a reading: nothing is calibrated out of the box.
@@ -193,6 +199,74 @@ If you test it, open an issue with: what the start screen says, the screen ID
 from the About line, whether the screen and touch work, and what Antenna Check
 shows after a calibration with a 50 ohm load fitted. If inductive and capacitive
 loads read swapped, say so: that is one of the things that could not be checked.
+
+### V0.6: to 6.3 GHz, more bands, board check
+
+**V0.6 has not run on a real unit yet.** It is V0.2 with the changes below.
+The tuning arithmetic for MAX-type boards, the range to 6.3 GHz and the extra
+bands come from a separate port that ran on one Rev.B unit (MAX-type, screen ID
+008000) as its V0.2 to V0.5; the code here is that work moved onto `rf_v3.c`.
+
+- **Range 50 kHz to 6.3 GHz.** LMX-type boards send the oscillator straight
+  out above 3.2 GHz and raise the output level from 3.7 GHz; MAX-type boards
+  raise it from 5.3 GHz (synth 1) and 4.3 GHz (synth 2). All as the stock
+  firmware does. Above 5955 MHz a MAX-type board runs synth 2's oscillator past
+  the 6000 MHz the chip is rated for, to 6345 MHz at most; so does the stock
+  firmware.
+- **Bands.** Three more groups after the four the F V2 has:
+
+  | Group | Rows |
+  |---|---|
+  | Wi-Fi / Microwave | Wi-Fi 2.4 (2400 to 2500 MHz), Wi-Fi 5 (5150 to 5895), 13cm (2300 to 2450), 9cm (3300 to 3500), 5cm (5650 to 5925) |
+  | LTE / Cellular | LTE 600 (617 to 698 MHz, band 71), 700 (698 to 803: 12, 13, 14, 17, 28), 800 (791 to 862: 20), 850 (814 to 894: 5, 26), 900 (880 to 960: 8), 1800 (1710 to 1880: 3), 1900 (1850 to 1995: 2, 25), 2100 (1920 to 2200: 1, 4, 66), 2600 (2496 to 2690: 7, 38, 41), 3500 (3400 to 3800: 42, 43, 48) |
+  | LF / MF | 2200m (135.7 to 137.8 kHz), 630m (472 to 479 kHz) |
+
+  Each LTE row spans the uplink and the downlink of the bands named. Every
+  band, group and calibration row shows its frequency range. Many Wi-Fi
+  antennas have RP-SMA plugs: those need an adapter, and the adapter has to be
+  on the port when you calibrate.
+- **Calibration ranges.** Six: HF (1.5 to 31 MHz), VHF / UHF (45 to 475 MHz),
+  LTE low / LoRa (475 to 1000 MHz; it starts at 800 MHz on the F V2), 1 to
+  3 GHz, 3 to 6.3 GHz, and LF / MF (50 to 1500 kHz), plus "This band only".
+  Seven calibrations fit the space by keeping the three tables one port needs.
+  **Calibrations saved by V0.2 are not read: calibrate again.** Saved results
+  from V0.2 are not shown either. Settings and the touch calibration keep
+  their format.
+- **Board check.** Hold the left key while switching on. The screen shows the
+  synthesizer type, the screen ID, whether each Si5351 answers, whether the
+  receiver is sampling, and the signal level on the reference, port 1 and
+  port 2 at 100 kHz, 10, 145, 1000, 2450 and 5800 MHz, with the receiver gain
+  step in use. It runs until the middle key is pressed and needs no
+  calibration. A photograph of it is the most useful thing to attach to a
+  report. (The right key at power-on is taken: it picks the second register
+  set for screens that answer 00 80 00.)
+- **MAX-type boards:** synth 1 is switched off while the Si5351 is the source
+  (below 23.5 MHz), as the stock firmware does, and the wait after each
+  frequency is 3 ms instead of 6 ms. LMX-type boards keep 6 ms.
+
+How V0.6 was checked, all in an emulator and a simulator, none of it on a unit:
+
+- LMX-type: at 40 frequencies from 50 kHz to 6.3 GHz and at 36 more on the
+  chip's range boundaries, every register gets the same final value as from
+  the stock firmware.
+- MAX-type: the same at 40 frequencies, apart from what is meant to differ:
+  each synth is sent its own register 2, and at three frequencies off the
+  10 kHz grid the first mixer signal goes on its nearest step, where the stock
+  firmware leaves the receiver up to 47 Hz off its 150 kHz. Synth 1 also gets
+  its switch-off words at the very first low-band frequency, where the stock
+  firmware sends them only on coming back from above 23.5 MHz.
+- 9058 frequencies on each board type, decoded back from the registers: the
+  two signals are 44.99 MHz apart to within 1 Hz, every oscillator is inside
+  the range allowed for, and the output levels are the stock firmware's.
+- Below 3 GHz, LMX-type boards are sent exactly what V0.2 sent (2004
+  frequencies), and MAX-type boards too at every frequency on the 10 kHz grid
+  from 23.5 MHz up (1500 frequencies).
+- The image starts in the emulator on both board types, with and without the
+  board check, and reaches the main menu.
+- Simulator: 165 tests with `-DDT_FV3` added to the F V2 flags, 57 of them for
+  the range, the bands and the calibration ranges. The H4, V2, F V2 and Lite
+  suites pass as before, and the F V2, F V2 Rev.C and original F images are
+  byte for byte what they were.
 
 What is known about the V3 hardware, all from the stock firmware:
 
@@ -208,11 +282,14 @@ What is known about the V3 hardware, all from the stock firmware:
 | Source select | PA7 high from 23.5 MHz up |
 | Receiver gain | PC1, PC2, four steps |
 | Receiver input | PC3 high for the first reading, low for the second; PC4, PC5, PA1, PA5 low for both |
+| Port 2 | PC3 low; PC4, PC5, PA1, PA5 high: what the stock firmware sets for its port 2 reading. Used by the board check only, and not tried with a cable between the ports |
 | Sampling | ADC1 channel 6 (PA6), 1.5 MHz |
 
-Not known yet: which reading is the reference (taken as the first), the port 2
-switch setting, the hardware revisions (the stock firmware names Rev.B to
-Rev.H), and the size of the flash.
+Not known yet: which reading is the reference (taken as the first), the
+hardware revisions (the stock firmware names Rev.B to Rev.H), and the size of
+the flash. (On one Rev.B unit the separate port mentioned above kept its data
+in the second bank at `0x08080000` and found it again after power cycles, so
+that unit has more than 512 KB. This build does not rely on it.)
 
 ## Hardware notes (Rev.D)
 
