@@ -500,7 +500,11 @@ static int dt_sim_fv2(void) {
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
   snap("fv2_settings");
   dt_go(V_ABOUT, 0); dt_build_model();
+#ifdef DT_FV3
+  expect("About names the F V3 port and its version", strstr(M.version, "NanoVNA-F V3 port") && strstr(M.version, DT_FV3_VERSION));
+#else
   expect("About names the F V2 port and its version", strstr(M.version, "NanoVNA-F V2 port") && strstr(M.version, DT_FV2_VERSION));
+#endif
   help_pages();
   dt_go(V_MENU, 0); U.help_from = V_MENU; U.view = V_HELP; dt_build_model();
   expect("main menu help talks about the keys, and no starter calibrations", M.note && strstr(M.note, "middle key") && !strstr(M.note, "STARTER"));

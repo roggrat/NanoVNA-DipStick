@@ -87,6 +87,16 @@ NanoVNA firmware, and that source [was published](https://github.com/flyoob/Nano
 Anyway, now it has open firmware: this port, along with everything we learned
 about the board.
 
+## Other hardware: NanoVNA-F V3 (experimental)
+
+Have a SYSJOINT **NanoVNA-F V3** (4.3" screen, up to 6.3 GHz)? [`NANOVNA_F_V3/`](NANOVNA_F_V3/)
+builds the F V2 port for that board, for both its board versions (MAX2871 and
+LMX2572 synthesizers), covering 1 MHz to 4 GHz. It was written from the stock
+firmware's behaviour and checked against it in an emulator. It runs on one
+Rev.B unit (board check passes, SWR readings look believable); its accuracy has
+not been measured. Its README has the install steps, the way back to stock, how it
+was checked and what is known about the hardware.
+
 ## Other hardware: NanoVNA V2_2 (unofficial port)
 
 Have a **NanoVNA V2_2** (for example the Zeenko SAA-2N, 4" screen, up to 3 GHz)?

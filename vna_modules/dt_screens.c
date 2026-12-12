@@ -738,7 +738,9 @@ static void build_about(const dt_model_t *m) {
   dt_hline(0, y, DT_W, 1, T->border);
   y += 10;
   y += wrap(18, y, DT_W - 36, &dt_font_body, T->para,
-#if defined(DT_FV2)
+#if defined(DT_FV3)
+            "Free and open source (GPL). This port is its own firmware for the NanoVNA-F V3; DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
+#elif defined(DT_FV2)
             "Free and open source (GPL). This port is its own firmware for the NanoVNA-F V2; DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
 #elif defined(DT_V2)
             "Free and open source (GPL). This port runs on the NanoVNA V2 firmware (nanovna-v2); DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;

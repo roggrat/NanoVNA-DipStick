@@ -12,7 +12,11 @@
  */
 #include <string.h>
 #include "hw.h"
+#ifdef DT_FV3
+#include "panels.h"                   /* NANOVNA_F_V3: one register table per panel the F V3 has shipped with */
+#else
 #include "otm8009a_init.h"
+#endif
 
 #define RCC_CR      REG(0x40021000)
 #define RCC_CFGR    REG(0x40021004)
@@ -120,8 +124,15 @@ void hw_gpio_init(void) {
   FSMC_BCR1 = 0x00001011;
   FSMC_BTR1 = 0x0FF00FF6;
   FSMC_BWTR1 = 0x0FFFFFFF;
+#ifdef DT_FV3
+  /* F V3: the backlight is on PA2 and PA10 is the buzzer (kept quiet); PD13 resets the screen */
+  PIN_HI(GPIOA, 2);  pin_mode(GPIOA, 2, PM_OUT50);
+  PIN_LO(GPIOA, 10); pin_mode(GPIOA, 10, PM_OUT2);
+  PIN_HI(GPIOD, 13); pin_mode(GPIOD, 13, PM_OUT2);
+#else
   /* Backlight PA10 on */
   PIN_HI(GPIOA, 10); pin_mode(GPIOA, 10, PM_OUT50);
+#endif
   /* Keys PC7, PC8, PC9: inputs with pull-down */
   G_BSRR(GPIOC) = (1u << (7 + 16)) | (1u << (8 + 16)) | (1u << (9 + 16));
   pin_mode(GPIOC, 7, PM_IN_PUD); pin_mode(GPIOC, 8, PM_IN_PUD); pin_mode(GPIOC, 9, PM_IN_PUD);
@@ -138,17 +149,42 @@ int buttons(void) {
 /* ---- screen ---- */
 static void lcd_reg(uint16_t r, uint16_t v) { LCD_CMD = r; LCD_DAT = v; }
 
+static void lcd_table(const uint16_t *t, unsigned n) {
+  for (unsigned i = 0; i < n;) {
+    uint16_t reg = t[i++], cnt = t[i++];
+    if (reg == 0xFFFF) { delay_ms(t[i]); i += cnt; continue; }
+    LCD_CMD = reg;
+    for (unsigned k = 0; k < cnt; k++) LCD_DAT = t[i++];
+    if (reg == 0x1100) delay_ms(120);
+  }
+}
+
+#ifdef DT_FV3
+uint16_t lcd_id[3];
+uint8_t lcd_alt;
+char lcd_panel;
+static uint16_t lcd_rd(uint16_t reg) { LCD_CMD = reg; return LCD_DAT; }
+void lcd_init(void) {
+  /* The F V3 has shipped with six different panels. Like the stock firmware: reset the panel,
+     ask which one it is, and send that panel's own register set. */
+  PIN_LO(GPIOD, 13); delay_ms(10);
+  PIN_HI(GPIOD, 13); delay_ms(10);
+  for (int i = 0; i < 3; i++) lcd_id[i] = lcd_rd((uint16_t)(0x0400 + i));
+  uint16_t a = lcd_id[0], b = lcd_id[1], c = lcd_id[2];
+#define PANEL(t, ch) do { lcd_panel = ch; lcd_table(t, sizeof t / sizeof t[0]); } while (0)
+  if (b == 0x82) PANEL(fv3_panel_a, 'A');
+  else if (b == 0x80 && a == 0xA0) PANEL(fv3_panel_b, 'B');
+  else if (a == 0x00 && b == 0x80 && c == 0 && lcd_alt) PANEL(fv3_panel_c, 'C');
+  else if (a == 0x00 && b == 0x40 && c == 0) PANEL(fv3_panel_d, 'D');
+  else if (a == 0xB0 && b == 0x80 && c == 0) PANEL(fv3_panel_e, 'E');
+  else PANEL(fv3_panel_f, 'F');
+#undef PANEL
+#else
 void lcd_init(void) {
   /* The bootloader has already reset the panel; send the full register set again and
      switch to DipStick's orientation: native portrait 480 x 800, ports on top. */
-  unsigned n = sizeof otm_init / sizeof otm_init[0] - 2;   /* last two words are an end marker */
-  for (unsigned i = 0; i < n;) {
-    uint16_t reg = otm_init[i++], cnt = otm_init[i++];
-    if (reg == 0xFFFF) { delay_ms(otm_init[i]); i += cnt; continue; }
-    LCD_CMD = reg;
-    for (unsigned k = 0; k < cnt; k++) LCD_DAT = otm_init[i++];
-    if (reg == 0x1100) delay_ms(120);
-  }
+  lcd_table(otm_init, sizeof otm_init / sizeof otm_init[0] - 2);   /* last two words are an end marker */
+#endif
   lcd_reg(0x3600, 0x00);
   lcd_reg(0x3A00, 0x55);                              /* 16-bit colour */
   delay_ms(10);

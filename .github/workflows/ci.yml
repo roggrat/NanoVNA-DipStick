@@ -60,6 +60,15 @@ jobs:
           ./dt_sim_fv2 | tee sim_fv2.log
           grep -q "ALL PASSED" sim_fv2.log
 
+      - name: Run the simulator tests for the NanoVNA-F V3 port (DT_FV3)
+        working-directory: tools/sim
+        run: |
+          gcc -O1 -w -DDT_V2 -DDT_FV2 -DDT_FV3 -DDT_SCALE2=3 -I../.. -I../../vna_modules -I../../NANOVNA_F_V2 -o dt_sim_fv3 dt_sim.c \
+              ../../vna_modules/dt_screens.c ../../vna_modules/dt_gfx.c ../../NANOVNA_F_V2/dt_fonts_x15.c -lm
+          mkdir -p out
+          ./dt_sim_fv3 | tee sim_fv3.log
+          grep -q "ALL PASSED" sim_fv3.log
+
       - name: Run the DipStick Lite simulator tests
         working-directory: tools/sim
         run: |

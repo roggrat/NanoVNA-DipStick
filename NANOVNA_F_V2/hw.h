@@ -48,6 +48,12 @@ void pin_mode(uint32_t port, int pin, uint32_t mode);
 void delay_ms(uint32_t ms);
 void udelay(uint32_t us);
 void lcd_init(void);
+#ifdef DT_FV3
+/* NanoVNA-F V3: what the screen answered when asked which panel it is, and the table that was sent */
+extern uint16_t lcd_id[3];
+extern uint8_t lcd_alt;          /* set before lcd_init(): 1 = the second table for panels that answer 00 80 00 */
+extern char lcd_panel;           /* 'A' .. 'F' */
+#endif
 void fill(int x, int y, int w, int h, uint16_t c);
 int  text_width(const dt_font_t *f, const char *s);
 /* align: 0 left, 1 centre, 2 right (x is the right edge) */

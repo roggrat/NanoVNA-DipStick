@@ -12,6 +12,9 @@
  *
  * No interrupts and no RTOS: one loop sweeps, reads the keys and draws.
  *
+ * The NanoVNA-F V3 build (NANOVNA_F_V3/Makefile, -DDT_FV3) uses this same file
+ * with its own rf.c; what differs here is marked DT_FV3.
+ *
  * GPL v3 or later, same as NanoVNA-D.
  */
 #include <stdint.h>
@@ -36,8 +39,13 @@ typedef uint32_t systime_t;
 #define LCD_WIDTH 480                       // the layout grid on its side: touch_position() answers in this
 #define LCD_HEIGHT 320
 #define SPI_BUFFER_SIZE (480 * 16)          // drawing band: 16 rows of real pixels
+#ifdef DT_FV3
+#define FREQUENCY_MIN 1000000U              // the F V3's bridge starts at 1 MHz
+#define FREQUENCY_MAX 4000000000U           // the hardware goes on to 6.3 GHz; freq_t (32 bits) stops just above 4
+#else
 #define FREQUENCY_MIN 50000U
 #define FREQUENCY_MAX 3000000000U
+#endif
 #define INFINITY_F INFINITY
 #define vna_isinff(x) isinf(x)
 #define vna_sqrtf(x) sqrtf(x)
@@ -125,7 +133,11 @@ float dt_port_z(void);
 //------------------------------------------------------------------------------
 // What is kept in flash (second bank; the stock firmware's own data is in the first)
 //------------------------------------------------------------------------------
+#ifdef DT_FV3
+#define FV2_MAGIC      0x44543346u                  // "F3TD"
+#else
 #define FV2_MAGIC      0x44543246u                  // "F2TD"
+#endif
 #define CONFIG_ADDR    (FLASH2_BASE)                // 1 sector
 #define RESULTS_ADDR   (FLASH2_BASE + 0x0800u)      // 1 sector: saved results
 #define SLOT_ADDR(i)   (FLASH2_BASE + 0x1000u + (uint32_t)(i) * 0x2000u)   // 4 sectors a calibration
@@ -581,6 +593,76 @@ static void stop(const char *a, const char *b) {
   for (;;) delay_ms(100);
 }
 
+#ifdef DT_FV3
+// Left or right key held at power-on: what this firmware found on the board. It stays up until the
+// middle key is pressed, and shows which keys it sees held, so the key wiring can be checked too.
+// The F V3 port was written from the stock firmware, so this is the screen to photograph if
+// something does not work.
+static int fv3_check_keys(int y) {
+  static const char *const name[3] = {"left PC9", "middle PC8", "right PC7"};
+  static const int16_t at[3] = {140, 240, 365};
+  int k = buttons();
+  for (int i = 0; i < 3; i++) text(at[i], y, &dt_font_body, k & (1 << i) ? C_GOOD : C_MUTED, C_BG, 0, name[i]);
+  return k;
+}
+
+static void fv3_board_check(int rf) {
+  static const uint32_t at[3] = {10000000u, 145000000u, 1000000000u};
+  char b[64], *p;
+  int y = 150;
+  fill(0, 0, LCD_W, LCD_H, C_BG);
+  text(LCD_W / 2, 90, &dt_font_big, C_ACCENT, C_BG, 1, "NanoVNA-F V3 board check");
+#define LINE(col, str) do { text(30, y, &dt_font_body, col, C_BG, 0, str); y += 34; } while (0)
+  LINE(C_TEXT, rf & RF_REV_D ? "Board: Rev.D (PC12 high, LMX2572)" : "Board: Rev.B (PC12 low, MAX2871)");
+  p = b; p += strlen(strcpy(p, "Screen ID: "));
+  for (int i = 0; i < 3; i++) { p = fmt_hex(p, lcd_id[i], 4); *p++ = ' '; }
+  p += strlen(strcpy(p, " table ")); *p++ = lcd_panel; *p = 0;
+  if (lcd_alt) strcpy(p, " (alternate)");
+  LINE(C_TEXT, b);
+  LINE(rf & RF_SI5351_FOUND ? C_GOOD : C_BAD, rf & RF_SI5351_FOUND ? "Si5351 A (low-band source): answers" : "Si5351 A (low-band source): NO ANSWER");
+  LINE(rf & RF_LO2_FOUND ? C_GOOD : C_BAD, rf & RF_LO2_FOUND ? "Si5351 B (second mixer): answers" : "Si5351 B (second mixer): NO ANSWER");
+  LINE(rf & RF_ADC_RUNNING ? C_GOOD : C_BAD, rf & RF_ADC_RUNNING ? "Receiver sampling: running" : "Receiver sampling: NOT RUNNING");
+  y += 10;
+  LINE(C_MUTED, "Signal level, dB below full scale:");
+  static const int16_t col[3] = {260, 360, 460};
+  static const char *const head[3] = {"reference", "port 1", "port 2"};
+  for (int k = 0; k < 3; k++) text(col[k], y, &dt_font_body, C_MUTED, C_BG, 2, head[k]);
+  y += 34;
+  text(30, y + 34 * 3 + 20, &dt_font_body, C_MUTED, C_BG, 0, "Keys held:");
+  text(LCD_W / 2, 640, &dt_font_body, C_MUTED, C_BG, 1, "Press the middle key to carry on.");
+  text(LCD_W / 2, 680, &dt_font_body, C_MUTED, C_BG, 1, "Both side keys at power-on: other screen table.");
+  int seen_up = 0, go = 0;                  // the middle key counts only after all keys were let go once
+  while (!go) {
+    for (int i = 0; i < 3 && (rf & RF_ADC_RUNNING) && !go; i++) {
+      rf_meas_t m;
+      int yy = y + 34 * i;
+      rf_set_freq(at[i]);
+      rf_measure(&m, 1500);
+      const cf_t *z[3] = {&m.ref, &m.dut, &m.aux};
+      fill(0, yy, LCD_W, 30, C_BG);
+      p = fmt_int(b, (int32_t)(at[i] / 1000000u)); strcpy(p, " MHz");
+      text(30, yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 0, b);
+      for (int k = 0; k < 3; k++) {
+        fmt_fix(b, (int32_t)(rf_level_db(z[k], 1500) * 10.0f), 1);
+        text(col[k], yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 2, b);
+      }
+      int k = fv3_check_keys(y + 34 * 3 + 20);
+      if (!k) seen_up = 1;
+      if (seen_up && (k & BTN_MID)) go = 1;
+    }
+    for (int n = 0; n < 10 && !go; n++) {
+      int k = fv3_check_keys(y + 34 * 3 + 20);
+      if (!k) seen_up = 1;
+      if (seen_up && (k & BTN_MID)) go = 1;
+      delay_ms(20);
+    }
+  }
+  while (buttons() & BTN_MID) delay_ms(10);
+  delay_ms(50);
+#undef LINE
+}
+#endif
+
 int main(void) {
   __asm volatile ("cpsid i");
   for (int n = 0; n < 3; n++) { NVIC_ICER(n) = 0xFFFFFFFF; NVIC_ICPR(n) = 0xFFFFFFFF; }
@@ -588,6 +670,17 @@ int main(void) {
   SCB_VTOR = 0x08010000;
   int xtal = hw_clock_init();
   hw_gpio_init();
+#ifdef DT_FV3
+  // Keys held at power-on. Either side key: the board check. Both side keys: panels that answer
+  // 00 80 00 come in two kinds, so change to the other register table and remember it (the stock
+  // firmware's "lcd.txt" file does the same job). Both, so that it works whichever way round the
+  // side keys turn out to be wired.
+  config_load();
+  delay_ms(20);                             // let the key pull-downs settle
+  int keys0 = buttons();
+  if ((keys0 & BTN_LEFT) && (keys0 & BTN_RIGHT) && !(keys0 & BTN_MID)) { config._spare ^= 1; config_save(); }
+  lcd_alt = config._spare & 1;
+#endif
   lcd_init();
   time_init();
   bat_init();
@@ -596,6 +689,9 @@ int main(void) {
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
   text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
   int rf = rf_init();
+#ifdef DT_FV3
+  if (((keys0 | buttons()) & (BTN_LEFT | BTN_RIGHT)) && !(keys0 & BTN_MID)) fv3_board_check(rf);
+#endif
   if (!(rf & RF_ADC_RUNNING)) stop("Receiver sampling did not start", "Please report this.");
 
   config_load();

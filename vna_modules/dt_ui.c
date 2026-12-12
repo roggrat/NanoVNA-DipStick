@@ -76,6 +76,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_CABLE, M_COAXT, M_SAVED, M_SWR, M_SMITH, M_RX, M_CAL, M_SETTINGS, M_COUNT };
 #define DT_VERSION "DT-1.09"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.11"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#define DT_FV3_VERSION "V0.2"     // the NanoVNA-F V3 port's own version (the same number is in NANOVNA_F_V3/Makefile)
 // Settings entries
 #if defined(DT_FV2)
 // NanoVNA-F V2: no SD card, no H4 generator chip, firmware goes in through its own
@@ -640,7 +641,9 @@ static void dt_build_model(void) {
   case V_ABOUT:
     M.screen = DT_SCR_ABOUT; M.title = "ABOUT";
     M.stamp = U.about_taps >= 5;                     // easter egg: tap the About screen 5 times
-#if defined(DT_FV2)
+#if defined(DT_FV3)
+    M.version = DT_VERSION " \x80 NanoVNA-F V3 port " DT_FV3_VERSION;
+#elif defined(DT_FV2)
     M.version = DT_VERSION " \x80 NanoVNA-F V2 port " DT_FV2_VERSION;
 #elif defined(DT_V2)
     M.version = DT_VERSION " \x80 V2_2 / SAA-2N port";
