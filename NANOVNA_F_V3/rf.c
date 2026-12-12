@@ -10,6 +10,8 @@
  *   brings it down to 150 kHz for ADC1 channel 6 (PA6). Sampled at 1.5 MHz: 10 samples a cycle.
  *
  *   Test signal   below 23.5 MHz: Si5351 "A", output 1.  From 23.5 MHz: synthesizer 1.
+ *                 50 kHz to 6.3 GHz, the range the stock firmware offers. Above 6 GHz the
+ *                 MAX2871 runs past its rated 6 GHz, as it does under the stock firmware.
  *   First mixer   synthesizer 2, at every frequency.
  *   Second mixer  Si5351 "B", output 0, 44.84 MHz.
  *
@@ -21,7 +23,9 @@
  *   Si5351 A I2C      SCL PB8, SDA PB9
  *   Si5351 B I2C      SCL PB0, SDA PB1
  *   Source select     PA7 = 0: Si5351;  PA7 = 1: synthesizer 1
- *   Receiver gain     PC1, PC2 (0 = lowest; the stock firmware uses 0 for reflection)
+ *   Receiver gain     PC1 (weight 2), PC2 (weight 1): steps 0 (lowest) to 3. The stock firmware stays on 0
+ *                     for reflection and lets the step follow the signal for port 2; here it follows
+ *                     the signal for reflection too (see measure_pair)
  *   Receiver input    PC3 = 1: reference;  PC3 = 0: test port (reflection);
  *                     PC3 = 0 with PC4, PC5, PA1, PA5 = 1: port 2
  *   PA8               high while measuring;  PA9: pulsed low once at start;  PB12, PC10 high;  PE0 low
@@ -119,7 +123,8 @@ static void si_source(uint32_t f128) {
   if (si_src_on != 1) { si_w(3, 0xFE); si_wn(17, si_down3, 3); }
   uint8_t rdiv = 0;
   uint64_t pll = (uint64_t)SI_PLL * 128u;
-  if (f128 <= 4000000u * 128u) { rdiv = 0x30; pll /= 8; }   /* extra divide by 8 */
+  if (f128 <= 500000u * 128u) { rdiv = 0x60; pll /= 64; }   /* extra divide by 64 up to 500 kHz, */
+  else if (f128 <= 4000000u * 128u) { rdiv = 0x30; pll /= 8; }   /* by 8 up to 4 MHz, as the stock firmware does */
   uint32_t a = (uint32_t)(pll / f128), num = (uint32_t)(pll % f128), den = f128;
   if (num) { uint32_t g = gcd(num, den); num /= g; den /= g; }
   if (den >= (1u << 20)) {                                  /* not exact: the nearest the chip can do */
@@ -183,7 +188,7 @@ static const struct { uint32_t lo, hi; uint16_t c0, c1, a0, a1; } lmx_core[6] = 
   {3200000, 3650000, 131, 19, 138, 137}, {3650000, 4200000, 143, 25, 162, 142}, {4200000, 4650000, 135, 34, 126, 114},
   {4650000, 5200000, 136, 25, 195, 172}, {5200000, 5750000, 133, 20, 190, 163}, {5750000, 6400000, 151, 27, 256, 204},
 };
-static void lmx_set(int who, uint32_t f) {
+static void lmx_set(int who, uint64_t f) {
   /* The oscillator runs above 3.2 GHz, up to 6.4 GHz. Above 3.2 GHz it goes straight out; lower down
      the output divider (2 .. 256) brings it there. */
   static const uint8_t divcode[8] = {0, 1, 3, 5, 7, 9, 12, 14};
@@ -191,14 +196,14 @@ static void lmx_set(int who, uint32_t f) {
   uint32_t direct = f > 3200000000u, code = 0;
   if (!direct) {
     int k = 1;
-    while (k < 8 && ((uint64_t)f << k) <= 3200000000ull) k++;
-    vco = (uint64_t)f << k;
+    while (k < 8 && (f << k) <= 3200000000ull) k++;
+    vco = f << k;
     code = divcode[k - 1];
   }
   uint32_t n = (uint32_t)(vco / XTAL), num = (uint32_t)(vco % XTAL);   /* the fraction is in 24 millionths: 1 Hz steps */
   uint32_t khz = (uint32_t)(vco / 1000u);
   int core = 0;
-  while (core < 5 && khz >= lmx_core[core].hi) core++;
+  while (core < 5 && vco > (uint64_t)lmx_core[core].hi * 1000u) core++;   /* exactly on a boundary: the lower one, as the stock firmware */
   uint32_t off = khz > lmx_core[core].lo ? khz - lmx_core[core].lo : 0, span = lmx_core[core].hi - lmx_core[core].lo;
   uint32_t cap = lmx_core[core].c0 - off * (uint32_t)(lmx_core[core].c0 - lmx_core[core].c1) / span;
   uint32_t amp = lmx_core[core].a0 - off * (uint32_t)(lmx_core[core].a0 - lmx_core[core].a1) / span;
@@ -208,7 +213,7 @@ static void lmx_set(int who, uint32_t f) {
   lmx_w(who, 43, (uint16_t)num);
   lmx_w(who, 42, (uint16_t)(num >> 16));
   lmx_w(who, 39, (uint16_t)XTAL);                              /* fraction denominator, low half */
-  lmx_w(who, 37, (uint16_t)(0x0005 | (khz < 4650000u ? 2u : 3u) << 8));
+  lmx_w(who, 37, (uint16_t)(0x0005 | (vco <= 4650000000ull ? 2u : 3u) << 8));
   lmx_w(who, 36, (uint16_t)n);
   lmx_w(who, 20, (uint16_t)(0x4048 | (uint32_t)(core + 1) << 11));
   lmx_w(who, 17, (uint16_t)amp);
@@ -250,9 +255,25 @@ static int max_div(uint64_t f128) {
 }
 /* oscillator frequency in 10 kHz steps -> register 0 */
 static uint32_t max_r0(uint32_t steps) { return (steps / 2400u) << 15 | (steps % 2400u) << 3; }
+/* Register 2 for a chip putting out f128 (1/128 Hz): the stock firmware lowers the charge pump current
+   while a chip's output is above 2569.000 and below 2784.000 MHz, counted in whole kHz. (It sends the
+   normal value to chip 2 only, so chip 1 keeps the low current after leaving that range until chip 2's
+   turn comes; here each chip is always sent its own.) */
+static uint32_t max_r2(uint64_t f128) {
+  uint32_t khz = (uint32_t)(f128 / 128000u);
+  return khz > 2569000u && khz < 2784000u ? 0x10004EC2u : 0x10005EC2u;
+}
+/* Register 4 carries the output divider and the output level. The stock firmware raises the level
+   to the chip's third step where the board loses more signal: from 5300 MHz on chip 1 (which it
+   otherwise runs at the lowest step) and from 4300 MHz on chip 2 (otherwise at the second). */
+static uint32_t max_r4(int chip2, uint32_t steps, int div) {
+  uint64_t hz = ((uint64_t)steps * MAX_STEP) >> div;
+  uint32_t level = hz >= (chip2 ? 4300000000ull : 5300000000ull) ? 0x34u : chip2 ? 0x2Cu : 0x24u;
+  return 0x618E0000u | level | (uint32_t)div << 20;
+}
 static void max_lo(uint32_t steps, int div) {
-  max_w(1, 0x10005EC2);
-  max_w(1, 0x618E002Cu | (uint32_t)div << 20);
+  max_w(1, max_r2(((uint64_t)steps * MAX_STEP * 128u) >> div));
+  max_w(1, max_r4(1, steps, div));
   max_w(1, max_r0(steps));
 }
 static void max_mute(void) {
@@ -270,15 +291,18 @@ static void sw_path(int s) {
   PIN_SET(GPIOA, 5, thru);
   PIN_SET(GPIOC, 4, thru);
 }
+static uint8_t gain;             /* receiver gain step, 0 (lowest) to 3; kept from one point to the next */
+static void sw_gain(int g) { PIN_SET(GPIOC, 1, g & 2); PIN_SET(GPIOC, 2, g & 1); }
 static void sw_source(int synth) {
   PIN_LO(GPIOE, 0);
   PIN_SET(GPIOA, 7, synth);
-  PIN_LO(GPIOC, 1); PIN_LO(GPIOC, 2);                /* lowest receiver gain */
+  sw_gain(gain);
 }
 
 /* ---------------- sampling ---------------- */
 #define NBUF   3000u             /* multiple of 10, so a buffer position also tells the phase */
 #define SETTLE 450u              /* samples to skip after moving a switch (300 us: the 45 MHz filter is narrow) */
+#define SETTLE_GAIN 1500u        /* and after a change of receiver gain (1 ms) */
 static uint16_t adc_buf[NBUF];
 static uint32_t rd;
 static int adc_dead;
@@ -393,23 +417,24 @@ int rf_init(void) {
   return flags;
 }
 
-void rf_set_freq(uint32_t f) {
+void rf_set_freq(uint64_t f) {
   static int8_t mode = -1;                           /* 0 = Si5351 source, 1 = synthesizer source */
-  static uint32_t last;
+  static uint64_t last;
   if (f == last && mode >= 0) return;                /* already there (one-frequency modes) */
   last = f;
   int m = f >= LF_LIMIT;
   if (rev_d) {
     /* LMX2572: 1 Hz steps, so both signals land exactly where they are asked to */
-    if (!m) { lmx_mute(1); si_source(f * 128u); }
+    if (!m) { lmx_mute(1); si_source((uint32_t)f * 128u); }
     else { si_source_off(); lmx_set(1, f); }
     lmx_set(2, f + IF1_HZ);
   } else {
     /* MAX2871: the oscillator moves in 10 kHz steps. Put the first mixer signal on the nearest step,
        then the test signal exactly 44.99 MHz below it, so the receiver sees exactly 150 kHz. (The test
-       signal ends up within 5 kHz of the frequency asked for at 3 GHz, and closer in proportion lower down.) */
-    int db = max_div((uint64_t)(f + IF1_HZ) * 128u);
-    uint32_t sb = (uint32_t)((((uint64_t)(f + IF1_HZ) << db) + MAX_STEP / 2) / MAX_STEP);
+       signal ends up within 5 kHz of the frequency asked for from 3 GHz up, and closer in proportion
+       lower down: 78 Hz steps below 1.9 MHz.) */
+    int db = max_div((f + IF1_HZ) * 128u);
+    uint32_t sb = (uint32_t)((((f + IF1_HZ) << db) + MAX_STEP / 2) / MAX_STEP);
     uint64_t f128 = (((uint64_t)sb * MAX_STEP * 128u) >> db) - (uint64_t)IF1_HZ * 128u;
     if (!m) {
       if (mode != 0) max_mute();
@@ -419,8 +444,8 @@ void rf_set_freq(uint32_t f) {
       si_source_off();
       int da = max_div(f128);
       uint32_t sa = (uint32_t)((f128 << da) / ((uint64_t)MAX_STEP * 128u));
-      max_w(1, 0x10005EC2);
-      max_w(0, 0x618E0024u | (uint32_t)da << 20);
+      max_w(0, max_r2(((uint64_t)sa * MAX_STEP * 128u) >> da));
+      max_w(0, max_r4(0, sa, da));
       max_w(0, max_r0(sa));
       max_lo(sb, db);
     }
@@ -431,25 +456,46 @@ void rf_set_freq(uint32_t f) {
   mode = (int8_t)m;
 }
 
-void rf_measure(rf_meas_t *m, uint32_t n) {
+/* Reference then test port, back to back, both at the same receiver gain, so the gain drops out of
+   their ratio. The gain follows the signal, with the limits the stock firmware uses for its port 2
+   reading: one step down when a sample comes within 50 counts of either end of the converter's range,
+   one step up while the readings together span less than 500 counts. At the lowest step this board's
+   reference fills about a fifteenth of the range. */
+static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi) {
+  int lowered = 0;
   adc_dead = 0;
-  sw_path(SW_THRU); rd = adc_wr();
-  adc_skip(SETTLE); adc_acc(n, &m->aux, 0, 0);       /* "aux" on this board: what comes in at port 2 */
-  sw_path(SW_REF);
-  adc_skip(SETTLE); adc_acc(n, &m->ref, &m->lo, &m->hi);
-  sw_path(SW_DUT);
-  adc_skip(SETTLE); adc_acc(n, &m->dut, 0, 0);
-  m->ok = !adc_dead;
+  for (int tries = 0; ; tries++) {
+    int l1, h1, l2, h2;
+    sw_path(SW_REF); rd = adc_wr();
+    adc_skip(SETTLE); adc_acc(n, ref, &l1, &h1);
+    sw_path(SW_DUT);
+    adc_skip(SETTLE); adc_acc(n, dut, &l2, &h2);
+    if (l2 < l1) l1 = l2;
+    if (h2 > h1) h1 = h2;
+    if (lo) *lo = l1;
+    if (hi) *hi = h1;
+    if (adc_dead || tries >= 4) break;
+    if ((l1 <= 50 || h1 >= 4050) && gain > 0) { gain--; lowered = 1; }
+    else if (!lowered && gain < 3 && h1 - l1 < 500) gain++;
+    else break;
+    sw_gain(gain); rd = adc_wr(); adc_skip(SETTLE_GAIN);
+  }
+  return !adc_dead;
 }
 
-/* Reflection only, for sweeps: reference then test port, back to back */
+int rf_gain(void) { return gain; }
+
+void rf_measure(rf_meas_t *m, uint32_t n) {
+  m->ok = measure_pair(&m->ref, &m->dut, n, &m->lo, &m->hi);
+  sw_path(SW_THRU);                                  /* "aux" on this board: what comes in at port 2, at the same gain */
+  adc_skip(SETTLE); adc_acc(n, &m->aux, 0, 0);
+  if (adc_dead) m->ok = 0;
+}
+
+/* Reflection only, for sweeps */
 int rf_measure_s11(cf_t *g, uint32_t n) {
   cf_t ref, dut;
-  adc_dead = 0;
-  sw_path(SW_REF); rd = adc_wr();
-  adc_skip(SETTLE); adc_acc(n, &ref, 0, 0);
-  sw_path(SW_DUT);
-  adc_skip(SETTLE); adc_acc(n, &dut, 0, 0);
+  measure_pair(&ref, &dut, n, 0, 0);
   float d = ref.re * ref.re + ref.im * ref.im;
   if (adc_dead || d <= 0) { g->re = g->im = 0; return 0; }
   g->re = (dut.re * ref.re + dut.im * ref.im) / d;

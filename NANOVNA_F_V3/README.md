@@ -1,13 +1,22 @@
 # DipStick for the NanoVNA-F V3 (experimental)
 
 DipStick as its own firmware for SYSJOINT's **NanoVNA-F V3** (4.3" touch screen,
-1 MHz to 6.3 GHz). It is the [NanoVNA-F V2 port](../NANOVNA_F_V2/) with the F V3's
+up to 6.3 GHz). It is the [NanoVNA-F V2 port](../NANOVNA_F_V2/) with the F V3's
 own signal source, receiver and screen start-up: the program, the board support
 and the fonts are the F V2 port's files, built with `-DDT_FV3`; this folder adds
 `rf.c` and `panels.h`.
 
-**Status: runs on one Rev.B unit, where it passes its board check and gives a
-believable SWR reading on PORT 1; its accuracy has not been measured.** The F V3 is undocumented, so the hardware was worked out
+**Status: runs on one Rev.B unit. There it passes its board check, the open,
+short and load calibration completes on every range and is still there after
+a power cycle, touch and the three keys work, the calibration load reads back
+as an SWR close to 1.0 (above 1 GHz too), and a dual-band handheld antenna
+shows its dip in the 70 cm band. Its accuracy against a known mismatch other
+than the calibration load has not been measured, and the Rev.D board has not
+been tried. All of that was with V0.4, up to 3 GHz. V0.5 widens the range to
+50 kHz to 6.3 GHz: it starts on the same unit and its board check shows signal
+on all six rows, 100 kHz and 5800 MHz included (the levels were not noted).
+After recalibrating, its owner reports that the Wi-Fi and LTE bands read fine;
+no figures were recorded, and LF / MF has not been reported on.** The F V3 is undocumented, so the hardware was worked out
 by running SYSJOINT's stock firmware (v0.6.0) instruction by instruction on a PC
 and recording what it sends to each chip. This port was then run the same way
 and its output compared (see "How it was checked"). On a Rev.B unit with a
@@ -21,8 +30,59 @@ Covers both board versions the stock firmware knows about, told apart by the
 same strap it uses: **Rev.B** (two MAX2870/2871 synthesizers) and **Rev.D** (two
 LMX2572). And all six LCD panels it has register settings for.
 
-Frequency range here: **1 MHz to 4 GHz**. The hardware goes on to 6.3 GHz, but
-DipStick keeps frequencies in 32 bits, which stops just above 4 GHz.
+Frequency range here: **50 kHz to 6.3 GHz** from V0.5, the range the stock
+firmware accepts (V0.4 and earlier: 1 MHz to 4 GHz). DipStick keeps frequencies
+in 32 bits, which stops just above 4 GHz, so this build alone keeps them in 64.
+
+What V0.5 adds for that range:
+
+- **Bands.** Three more groups after "Other services": **Wi-Fi / Microwave**
+  (Wi-Fi 2.4, 2400 to 2500 MHz; Wi-Fi 5, 5150 to 5895 MHz; 13 cm; 9 cm; 5 cm),
+  **LTE / Cellular** (ten rows, below) and **LF / MF** (2200 m, 630 m). They are in the band list, the multi-band scan
+  and Tune like every other band. The 6 GHz Wi-Fi band (5925 to 7125 MHz) is
+  not there: most of it is above what the hardware reaches.
+- **Frequencies on the lists.** Every band row shows the band's edges after its
+  name ("20m 14–14.35 MHz", "Wi-Fi 5 5150–5895 MHz"), in the band list and in
+  the multi-band scan, and every group row shows what the group spans. Where a
+  row has no room for it, it is left out.
+- **Calibration ranges.** Two more, and the upper ranges are named for what
+  they cover: **LTE low / LoRa** (475 to 1000 MHz; on the other ports this
+  range starts at 800 MHz, here it starts where VHF / UHF ends so that LTE 600
+  and 700 are inside it), **LTE / Wi-Fi 2.4 / 23cm** (1 to 3 GHz, as before),
+  **Wi-Fi 5 / 9cm / 5cm** (3 to 6.3 GHz) and **LF / MF** (50 kHz to 1.5 MHz). A range has
+  201 points, which on 3 to 6.3 GHz is one every 16.5 MHz, so for a narrow
+  band up there "This band only" gives the closer calibration.
+- **One frequency** (Tune, number pad): anything from 50 kHz to 6300 MHz.
+
+The LTE rows are named by frequency class, and each spans the uplink and the
+downlink of the 3GPP bands in it:
+
+| Row | MHz | 3GPP bands |
+|---|---|---|
+| LTE 600 | 617 to 698 | B71 |
+| LTE 700 | 698 to 803 | B12, B13, B14, B17, B28 |
+| LTE 800 | 791 to 862 | B20 |
+| LTE 850 | 814 to 894 | B5, B26 |
+| LTE 900 | 880 to 960 | B8 |
+| LTE 1800 | 1710 to 1880 | B3, and the uplink of B4 / B66 (AWS) |
+| LTE 1900 | 1850 to 1995 | B2, B25 |
+| LTE 2100 | 1920 to 2200 | B1, and the downlink of B4 / B66 (AWS) |
+| LTE 2600 | 2496 to 2690 | B7, B38, B41 |
+| LTE 3500 | 3400 to 3800 | B42, B43, B48 (CBRS) |
+
+Ten is the most rows a group holds, so B40 (2300 to 2400 MHz, inside the 13 cm
+row's view), the 1500 MHz bands and B46 (the Wi-Fi 5 row) have no row of their
+own; Tune reaches any of them by frequency. The band list was limited to 31
+bands by the five bits the last-used band is stored in; this build stores it
+in a byte of its own and has 41.
+
+**Calibrate again after installing V0.5.** Its saved calibrations hold wider
+frequencies, so the ones saved by V0.4 and earlier are not read. Settings and
+the touch calibration carry over.
+
+Wi-Fi antennas mostly have **RP-SMA** plugs. An RP-SMA plug has no centre pin,
+so on this unit's SMA socket it screws on but connects nothing and reads as
+"No load"; it needs an RP-SMA to SMA adapter, calibrated with the adapter on.
 
 Not yet: brightness control (the backlight is full on), the buzzer, USB, PORT 2
 (S21), turning the screen over.
@@ -51,9 +111,11 @@ DipStick does not write to.
 
 - **Hold the left or the right key while switching on** for the board check:
   which board version and screen were found, whether both Si5351 chips answer,
-  the signal level on the reference, PORT 1 and PORT 2 paths at 10, 145 and
-  1000 MHz, and which keys the firmware sees held. It stays up until you press
-  the middle key. A photo of that screen is the most useful thing to send with
+  the signal level on the reference, PORT 1 and PORT 2 paths at 100 kHz, 10,
+  145, 1000, 2450 and 5800 MHz (from V0.5; the first three only before that)
+  with the receiver gain step used, and which keys the firmware sees held.
+  (V0.4 alone also listed the reference level at each of the four gain steps.)
+  It stays up until you press the middle key. A photo of that screen is the most useful thing to send with
   a report.
 - **Screen dark:** the backlight pin may be wrong for your unit (see the
   open questions below). Go back to stock.
@@ -81,29 +143,54 @@ The result is `NANOVNA_F_V3/build/NanoVNA-FV3_DipStick-<version>.bin`.
 
 1. **Against the stock firmware, chip by chip.** Both firmwares were run in an
    emulator (Unicorn) with the same decoders watching the pins.
-   - Tuning: at 19 frequencies from 1 MHz to 4 GHz, on each board version, every
-     value sent to the Si5351 and to both synthesizers is the same as the stock
-     firmware's. (The one difference: on coming back to the low band this port
-     repeats the Si5351's full switch-on sequence, where the stock firmware
-     sends part of it.)
+   - Tuning: at 41 frequencies from 50 kHz to 6.3 GHz, on each board version,
+     and at 36 more on Rev.D placed on and 1 Hz either side of each point where
+     the LMX2572 settings change, the divider, output level and frequency
+     values sent to the Si5351 and to both synthesizers are the same as the
+     stock firmware's. The exception is Rev.B below 1 MHz at frequencies that
+     are not on its tuning step, where this port's rounding rule (see "What we
+     know about the hardware") picks a test signal a few tens of hertz from the
+     stock firmware's. Two differences in where the values go: on coming back to the low
+     band this port repeats the Si5351's full switch-on sequence, where the
+     stock firmware sends part of it; and on Rev.B each MAX2871 is always sent
+     its own register 2, where the stock firmware sends the normal value to the
+     second chip only.
+   - The stock firmware's rules for the wider range, found by running it across
+     the range and closing in on each change: the Si5351 output is divided by 64
+     up to 500 kHz and by 8 from there up to 4 MHz; on Rev.B the first mixer
+     synthesizer's output level goes up a step from 4300 MHz and the test
+     signal's from 5300 MHz; on Rev.D the level goes up from 3700 MHz. Rev.B's
+     oscillators are rated to 6000 MHz; like the stock firmware this port runs
+     them up to 6345 MHz for the top 345 MHz of the range.
+   - Rev.B, register 2: the stock firmware lowers a MAX2871's charge pump
+     current while that chip's output is between 2569.001 and 2783.999 MHz
+     (found by running it at 18 frequencies around the edges). This port does
+     the same from V0.3, judged by the frequency the chip really puts out.
    - Start-up: the same register loads for both Si5351s, the MAX2871s and the
      LMX2572s.
    - Screen: for each of the six panels, the same register stream as the stock
      firmware, except the orientation entry (portrait for DipStick).
-2. **By the numbers.** 3,783 frequencies were put through the tuning code on
-   each board version and the chips' registers turned back into frequencies. On
-   every one the oscillators are inside their ranges and the receiver's first
-   mixer signal sits 44.99 MHz above the test signal: exactly on Rev.B and above
-   23.5 MHz on Rev.D, within 0.33 Hz below that.
+2. **By the numbers.** 6,058 frequencies from 50 kHz to 6.3 GHz were put
+   through the tuning code on each board version and the chips' registers
+   turned back into frequencies. On every one the oscillators are inside the
+   ranges above, the output levels and register 2 follow the stock firmware's
+   rules, and the receiver's first mixer signal sits 44.99 MHz above the test
+   signal: exactly on Rev.B and above 23.5 MHz on Rev.D, within 0.33 Hz below
+   that. On Rev.D the test signal is within 0.3 Hz of the frequency asked for;
+   on Rev.B within half a tuning step (5 kHz at most).
 3. **Whole program.** The firmware boots in the emulator on both board versions,
    shows the board check, skips touch calibration on a key press and runs its
    sweep loop with the main menu drawn.
 4. **Screens.** The PC simulator tests (`tools/sim/dt_sim.c`) pass built for the
-   F V3, as they do for the H4, V2_2 and F V2.
+   F V3, as they do for the F V2. Built for the F V3 they include 57 tests of
+   the wider range: the three new groups and their bands, the frequencies shown
+   on the rows, calibrating 3 to 6.3 GHz and LF / MF, a Wi-Fi 5 antenna check,
+   and the number pad's limits.
 
-Not checked, because it needs a unit: that the backlight comes on, that the
-picture is the right way up, touch, real signal levels, settling times, and
-measurement quality.
+Not checked on a unit: measurements below 1 MHz (the board check does show
+signal at 100 kHz on the Rev.B unit tried), settling times, and measurement
+quality against a known mismatch. Above 3 GHz the only evidence is the report
+above that the Wi-Fi and LTE bands read fine.
 
 ## What we know about the hardware
 
@@ -140,7 +227,7 @@ and the synthesizer start-up tables are the values their firmware sends.
 | Rev.D synthesizers SCK / SDI (SPI2) | PB13 / PB15 |
 | Rev.D synthesizer 1 / 2 chip select | PE3 / PE2 |
 | Source select: Si5351 / synthesizer 1 | PA7 = 0 / 1 |
-| Receiver gain, two bits | PC1, PC2 |
+| Receiver gain, steps 0 (lowest) to 3 | PC1 (weight 2), PC2 (weight 1) |
 | Receiver input: reference / PORT 1 reflection | PC3 = 1 / 0 (PC4, PC5, PA1, PA5 = 0) |
 | Receiver input: PORT 2 | PC3 = 0; PC4, PC5, PA1, PA5 = 1 |
 
@@ -153,7 +240,24 @@ rounds each synthesizer down on its own, which can leave the receiver's signal
 a few hundred hertz off 150 kHz. This port instead puts the first mixer signal
 on the nearest step and the test signal exactly 44.99 MHz below it, so the
 test signal can be up to 5 kHz from the frequency asked for at 3 GHz and above
-(40 Hz at 1 MHz), and the receiver always sees exactly 150 kHz.
+(39 Hz below 1.9 MHz, where the step is 78 Hz), and the receiver always sees
+exactly 150 kHz. In a narrow low band the sweep's points are closer together
+than that step, so neighbouring points measure the same frequency: across the
+2200 m view (4.2 kHz) there are 54 different frequencies under its 201 points.
+
+**Receiver gain (from V0.3).** The stock firmware measures reflection at the
+lowest of the four gain steps, where the reference fills about a fifteenth of
+the converter's range on the unit tried, and lets the step follow the signal
+only for its PORT 2 reading. This port lets it follow the signal for reflection
+too, with the stock firmware's limits: a step down when a sample comes within
+50 counts of either end of the range, a step up while the readings span fewer
+than 500 counts. Reference and PORT 1 are always read at the same step, so the
+gain drops out of their ratio. The board check shows the step in use (`g0` to
+`g3`). On the unit tried the steps are uneven: at 145 MHz the reference rises
+5.6, 3.9 and 10.2 dB from one step to the next (19.7 dB in all), and a reading
+taken 1 ms after a change of step matches one taken 100 ms after it within
+0.1 dB. With the ports open that unit settles on the top step, with the
+reference 4 to 8 dB below full scale.
 
 Open questions:
 

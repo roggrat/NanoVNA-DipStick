@@ -15,10 +15,16 @@
 //------------------------------------------------------------------------------
 // Firmware stand-ins
 //------------------------------------------------------------------------------
+#ifdef DT_FV3
+typedef uint64_t freq_t;      // the NanoVNA-F V3 port: 50 kHz to 6.3 GHz
+#else
 typedef uint32_t freq_t;
+#endif
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
-#ifdef DT_V2
+#ifdef DT_FV3
+#define SAVEAREA_MAX 7        // six ranges and "this band only"
+#elif defined(DT_V2)
 #define SAVEAREA_MAX 5        // the NanoVNA V2_2 port's slots
 #else
 #define SAVEAREA_MAX 7
@@ -36,8 +42,13 @@ typedef uint32_t systime_t;
 #define __LCD_BRIGHTNESS__
 enum { ST_START, ST_STOP, ST_CENTER, ST_SPAN, ST_CW };
 #define SWEEP_POINTS_MIN 21
+#ifdef DT_FV3
+#define FREQUENCY_MIN 50000U
+#define FREQUENCY_MAX 6300000000ULL
+#else
 #define FREQUENCY_MIN 600
 #define FREQUENCY_MAX 2700000000U
+#endif
 enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define MEASURE_NONE 0
 #define MEASURE_DT_ANALYZER 7
@@ -70,7 +81,14 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define VNA_MODE(x) 0
 
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
+#ifdef DT_FV3
+#define DT_BAND_COUNT     41
+#define DT_BAND_UW_FIRST   24
+#define DT_BAND_LTE_FIRST  29
+#define DT_BAND_LF_FIRST   39
+#else
 #define DT_BAND_COUNT     24
+#endif
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
@@ -398,7 +416,14 @@ static int dt_sim_fv2(void) {
 
   printf("Calibrate\n");
   dt_go(V_CAL_SETUP, 0); dt_build_model();
+#ifdef DT_FV3
+  expect("six ranges, named for what they cover: 475 to 1000 MHz LTE low / LoRa, 1 to 3 GHz LTE / Wi-Fi 2.4 / 23cm, then Wi-Fi 5 / 9cm / 5cm and LF / MF",
+         M.n_items == 6 && !strcmp(M.items[2].label, "LTE low / LoRa") && !strcmp(M.items[2].value, "475\x83" "1000 MHz") &&
+         !strcmp(M.items[3].label, "LTE / Wi-Fi 2.4 / 23cm") && !strcmp(M.items[3].value, "1\x83" "3 GHz") &&
+         !strcmp(M.items[4].label, "Wi-Fi 5 / 9cm / 5cm") && !strcmp(M.items[4].value, "3\x83" "6.3 GHz") && !strcmp(M.items[5].label, "LF / MF"));
+#else
   expect("four ranges, the fourth 1 to 3 GHz", M.n_items == 4 && !strcmp(M.items[3].label, "1 to 3 GHz"));
+#endif
   snap("fv2_cal_setup");
   dt_select(); expect_view(V_CAL_STEP, -1);
   expect("sweep set to 1.5-31 MHz, 201 points", frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201);
@@ -519,6 +544,116 @@ static int dt_sim_fv2(void) {
   key(0);
   snap("fv2_about");
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
+
+#ifdef DT_FV3
+  printf("F V3: 50 kHz to 6.3 GHz\n");
+  { char b[24]; dt_fmt_freq(b, 5800000000ULL); expect("5.8 GHz prints as 5800.00 MHz", !strcmp(b, "5800.00 MHz")); }
+  dt_go(V_GROUPS, 0); dt_build_model();
+  expect("seven band groups, the last three Wi-Fi / Microwave, LTE / Cellular and LF / MF",
+         M.n_items == 7 && !strcmp(M.items[4].label, "Wi-Fi / Microwave") && !strcmp(M.items[5].label, "LTE / Cellular") && !strcmp(M.items[6].label, "LF / MF"));
+  expect("each group row says where it lies: HF 160m to 10m, 1.8 to 29.7 MHz; Wi-Fi / Microwave 2300 to 5925 MHz",
+         !strcmp(M.items[0].sub, "160m\x83" "10m") && !strcmp(M.items[0].value, "1.8\x83" "29.7 MHz") && !strcmp(M.items[4].value, "2300\x83" "5925 MHz") &&
+         !strcmp(M.items[5].value, "617\x83" "3800 MHz") && !strcmp(M.items[6].value, "136\x83" "479 kHz"));
+  snap("fv3_groups");
+  { static const char *const g[] = {"fv3_bands_hf", "fv3_bands_vhf", "fv3_bands_lora", "fv3_bands_other"};
+    for (int i = 0; i < 4; i++) { U.group = (uint8_t)i; dt_go(V_BANDS, i == 0 ? 2 : 0); dt_build_model(); snap(g[i]); } }
+  U.group = 0; dt_go(V_BANDS, 0); dt_build_model();
+  expect("band rows carry their edges: 160m 1.8-2 MHz, 60m 5.3305-5.4065 MHz, 20m 14-14.35 MHz",
+         !strcmp(M.items[0].sub, "1.8\x83" "2 MHz") && !strcmp(M.items[2].sub, "5.3305\x83" "5.4065 MHz") && !strcmp(M.items[5].sub, "14\x83" "14.35 MHz"));
+  U.group = 5; dt_go(V_BANDS, 0); dt_build_model();
+  expect("LTE / Cellular: ten rows from LTE 600 (617-698 MHz) to LTE 3500 (3400-3800 MHz)",
+         M.n_items == 10 && !strcmp(M.items[0].label, "LTE 600") && !strcmp(M.items[0].sub, "617\x83" "698 MHz") &&
+         !strcmp(M.items[5].label, "LTE 1800") && !strcmp(M.items[5].sub, "1710\x83" "1880 MHz") &&
+         !strcmp(M.items[9].label, "LTE 3500") && !strcmp(M.items[9].sub, "3400\x83" "3800 MHz"));
+  expect("the third range starts at 475 MHz here, so it took in LTE 600 and 700", slot_used[2] && slots[2]._cal_frequency0 == 475000000 && slots[2]._cal_frequency1 == 1000000000);
+  expect("with the first four ranges calibrated: LTE 600 to 900 use the third, LTE 1800 to 2600 the fourth, LTE 3500 has none",
+         dt_band_cal_slot(DT_BAND_LTE_FIRST) == 2 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 1) == 2 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 2) == 2 &&
+         dt_band_cal_slot(DT_BAND_LTE_FIRST + 4) == 2 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 5) == 3 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 7) == 3 &&
+         dt_band_cal_slot(DT_BAND_LTE_FIRST + 8) == 3 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 9) < 0 && dt_band_cal_slot(DT_BAND_LORA_FIRST + 1) == 2);
+  snap("fv3_bands_lte");
+  dt_open_band(DT_BAND_LTE_FIRST + 9);
+  expect("LTE 3500 with no calibration: straight to Calibrate, on the 3 to 6.3 GHz row", U.view == V_CAL_SETUP && U.sel == 4 && dt_band == DT_BAND_LTE_FIRST + 9);
+  U.group = 6; dt_go(V_BANDS, 0); dt_build_model();
+  expect("below 1 MHz in kHz: 2200m 135.7-137.8 kHz, 630m 472-479 kHz", !strcmp(M.items[0].sub, "135.7\x83" "137.8 kHz") && !strcmp(M.items[1].sub, "472\x83" "479 kHz"));
+  snap("fv3_bands_lf");
+  U.group = 4; dt_go(V_BANDS, 0); dt_build_model();
+  expect("Wi-Fi rows: 2400-2500 MHz and 5150-5895 MHz", !strcmp(M.items[0].sub, "2400\x83" "2500 MHz") && !strcmp(M.items[1].sub, "5150\x83" "5895 MHz"));
+  expect("Microwave: Wi-Fi 2.4, Wi-Fi 5, 13cm, 9cm, 5cm; nothing above 3 GHz calibrated yet",
+         M.n_items == 5 && !strcmp(M.items[0].label, "Wi-Fi 2.4") && !strcmp(M.items[1].label, "Wi-Fi 5") && !strcmp(M.items[2].label, "13cm") &&
+         !strcmp(M.items[4].label, "5cm") && !strcmp(M.items[1].value, "NO CAL") && !strcmp(M.items[4].value, "NO CAL"));
+  snap("fv3_bands_microwave");
+  { int wifi24 = DT_BAND_UW_FIRST, wifi5 = DT_BAND_UW_FIRST + 1, lf = DT_BAND_LF_FIRST;
+    expect("Wi-Fi 2.4 is covered by the 1 to 3 GHz calibration when there is one", dt_bands[wifi24].lo == 2400000000ULL && dt_bands[wifi24].hi == 2500000000ULL);
+    // calibrate 3 to 6.3 GHz
+    dt_go(V_CAL_SETUP, 4); dt_select();
+    expect("sweep set to 3-6.3 GHz, 201 points", frequency0 == 3000000000ULL && frequency1 == 6300000000ULL && sweep_points == 201);
+    expect("the last point is 6.3 GHz, past what 32 bits hold", getFrequency(200) == 6300000000ULL && getFrequency(100) == 4650000000ULL);
+    attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+    expect_view(V_CAL_DONE, -1);
+    expect("saved to slot 4 with its 64-bit edges", slot_used[4] && slots[4]._cal_frequency0 == 3000000000ULL && slots[4]._cal_frequency1 == 6300000000ULL);
+    dt_build_model(); snap("fv3_cal_done_3_6");
+    attached = PART_ANTENNA;
+    expect("Wi-Fi 5 and LTE 3500 now find that calibration", dt_band_cal_slot(wifi5) == 4 && dt_band_cal_slot(DT_BAND_LTE_FIRST + 9) == 4);
+    dt_select_band(wifi5); dt_band = (int8_t)wifi5; dt_go(V_CHECK, 0); loop_once(); dt_build_model();
+    expect("Wi-Fi 5 view: 4777.5 to 6267.5 MHz, target 5522.5 MHz", frequency0 == 4777500000ULL && frequency1 == 6267500000ULL &&
+           M.f0 == 4777500000ULL && M.f1 == 6267500000ULL && M.target == 5522500000ULL && M.band_lo == 5150000000ULL && M.band_hi == 5895000000ULL);
+    expect("calibrated there", dt_cal_ok() && !M.uncal);
+    snap("fv3_check_wifi5");
+    // one frequency by keypad
+    dt_tune_open(); loop_once(); key(3);
+    strcpy(U.kp, "5800"); key(2); expect("keypad: 5800 MHz accepted", U.view == V_TUNE && U.tune_f == 5800000000ULL && frequency0 == 5800000000ULL);
+    dt_build_model(); expect("tune screen carries 5.8 GHz, named as Wi-Fi 5", M.tune_f == 5800000000ULL && M.band && !strcmp(M.band, "Wi-Fi 5")); snap("fv3_tune_5800");
+    key(3); strcpy(U.kp, "6300"); key(2); expect("keypad: 6300 MHz, the top of the range, accepted", U.view == V_TUNE && U.tune_f == 6300000000ULL);
+    key(3); strcpy(U.kp, "6300.01"); key(2); dt_build_model();
+    expect("keypad: just above 6300 MHz refused, with the limit named", U.view == V_KEYPAD && U.kp_err && strstr(U.kp_err, "6300") && U.tune_f == 6300000000ULL);
+    strcpy(U.kp, "49"); key(1); expect("keypad: 49 kHz refused, 50 kHz named", U.view == V_KEYPAD && U.kp_err && strstr(U.kp_err, "50 kHz"));
+    strcpy(U.kp, "50"); key(1); expect("keypad: 50 kHz accepted", U.view == V_TUNE && U.tune_f == 50000);
+    key(4);
+    // LF
+    { int lte = DT_BAND_LTE_FIRST;
+      dt_open_band(lte + 1); loop_once(); dt_build_model();
+      expect("LTE 700 opens on Antenna Check, calibrated, and is remembered in its own settings byte",
+             U.view == V_CHECK && dt_cal_ok() && M.band && !strcmp(M.band, "LTE 700") && config._reserved[3] == lte + 2 && (DT_CFG_BAND & 0x1F) == 0);
+      snap("fv3_check_lte700");
+      key(2); expect("band up from LTE 700 is LTE 800, staying inside the group", dt_band == lte + 2);
+      dt_select_band(lte + 9); dt_band = (int8_t)(lte + 9); dt_go(V_CHECK, 0); loop_once();
+      expect("no band above LTE 3500 in its group", dt_band_step_target(1) < 0);
+      dt_select_band(wifi5); dt_band = (int8_t)wifi5;
+      expect("above Wi-Fi 5 (from 5150 MHz) comes 5cm (from 5650 MHz), below it 9cm; nothing above 5cm",
+             dt_band_step_target(1) == DT_BAND_UW_FIRST + 4 && dt_band_step_target(-1) == DT_BAND_UW_FIRST + 3);
+    }
+    U.group = 6; dt_go(V_BANDS, 0); dt_build_model();
+    expect("LF / MF: 2200m and 630m", M.n_items == 2 && !strcmp(M.items[0].label, "2200m") && !strcmp(M.items[1].label, "630m"));
+    dt_select_band(lf); dt_band = (int8_t)lf;
+    expect("2200m view: 134.65 to 138.85 kHz", frequency0 == 134650 && frequency1 == 138850);
+    dt_go(V_CAL_SETUP, 5); dt_select();
+    expect("LF / MF range: 50 kHz to 1.5 MHz", frequency0 == 50000 && frequency1 == 1500000);
+    attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+    expect("saved to slot 5", slot_used[5] && slots[5]._cal_frequency1 == 1500000);
+    attached = PART_ANTENNA;
+    expect("2200m and 630m find it", dt_band_cal_slot(lf) == 5 && dt_band_cal_slot(lf + 1) == 5);
+    // the multi-band scan steps through all six groups
+    dt_go(V_MULTI, 0); U.multi_group = 3; dt_multi_reset();
+    key(0); expect("multi-band scan: GROUP reaches Wi-Fi / Microwave", U.multi_group == 4 && U.multi_n == 5);
+    dt_build_model(); snap("fv3_multi_microwave");
+    key(0); expect("then LTE / Cellular, ten bands", U.multi_group == 5 && U.multi_n == 10);
+    dt_build_model(); snap("fv3_multi_lte");
+    key(0); expect("then LF / MF", U.multi_group == 6 && U.multi_n == 2);
+    key(0); expect("and wraps to HF", U.multi_group == 0);
+    // "this band only" is the seventh row and the last slot
+    dt_select_band(wifi24); dt_band = (int8_t)wifi24;
+    dt_go(V_CAL_SETUP, 0); dt_build_model();
+    expect("This band only is the seventh row", M.n_items == 7 && !strcmp(M.items[6].label, "This band only") && !strcmp(M.items[6].value, "Wi-Fi 2.4"));
+    dt_go(V_CAL_SETUP, 6); dt_select();
+    expect("its sweep is the Wi-Fi 2.4 view, 2350 to 2550 MHz", frequency0 == 2350000000ULL && frequency1 == 2550000000ULL);
+    attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+    expect("saved to the last slot", slot_used[SAVEAREA_MAX - 1] && slots[SAVEAREA_MAX - 1]._cal_frequency0 == 2350000000ULL);
+    attached = PART_ANTENNA;
+    dt_select_band(wifi24); dt_band = (int8_t)wifi24; dt_go(V_CHECK, 0); loop_once(); dt_build_model();
+    expect("Wi-Fi 2.4 measures with it", dt_cal_ok() && (M.flags & DTM_VALID));
+    snap("fv3_check_wifi24");
+  }
+#endif
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;

@@ -30,18 +30,26 @@
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
 //------------------------------------------------------------------------------
+#ifdef DT_FV3
+typedef uint64_t freq_t;                    // the F V3 goes to 6.3 GHz: past what 32 bits hold
+#else
 typedef uint32_t freq_t;
+#endif
 typedef uint32_t systime_t;
 #define SWEEP_POINTS_MAX 201
 #define SWEEP_POINTS_MIN 21
+#ifdef DT_FV3
+#define SAVEAREA_MAX 7                      // six calibration ranges and "this band only"
+#else
 #define SAVEAREA_MAX 5
+#endif
 #define TRACES_MAX 4
 #define LCD_WIDTH 480                       // the layout grid on its side: touch_position() answers in this
 #define LCD_HEIGHT 320
 #define SPI_BUFFER_SIZE (480 * 16)          // drawing band: 16 rows of real pixels
 #ifdef DT_FV3
-#define FREQUENCY_MIN 1000000U              // the F V3's bridge starts at 1 MHz
-#define FREQUENCY_MAX 4000000000U           // the hardware goes on to 6.3 GHz; freq_t (32 bits) stops just above 4
+#define FREQUENCY_MIN 50000U                // the range the stock firmware offers: 50 kHz to 6.3 GHz
+#define FREQUENCY_MAX 6300000000ULL
 #else
 #define FREQUENCY_MIN 50000U
 #define FREQUENCY_MAX 3000000000U
@@ -102,7 +110,14 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 
 // Bands, modes and results: as in nanovna.h
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
+#ifdef DT_FV3
+#define DT_BAND_COUNT     41                // the 24 below, then Wi-Fi and microwave, LTE, then LF and MF
+#define DT_BAND_UW_FIRST   24
+#define DT_BAND_LTE_FIRST  29
+#define DT_BAND_LF_FIRST   39
+#else
 #define DT_BAND_COUNT     24
+#endif
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
@@ -137,6 +152,11 @@ float dt_port_z(void);
 #define FV2_MAGIC      0x44543346u                  // "F3TD"
 #else
 #define FV2_MAGIC      0x44543246u                  // "F2TD"
+#endif
+#ifdef DT_FV3
+#define CAL_MAGIC      0x44543347u                  // "G3TD": calibrations with 64-bit frequencies (V0.5 on)
+#else
+#define CAL_MAGIC      FV2_MAGIC
 #endif
 #define CONFIG_ADDR    (FLASH2_BASE)                // 1 sector
 #define RESULTS_ADDR   (FLASH2_BASE + 0x0800u)      // 1 sector: saved results
@@ -200,13 +220,13 @@ static void config_load(void) {
 static const properties_t *get_properties(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return NULL;
   const properties_t *p = (const properties_t *)SLOT_ADDR(id);
-  if (p->magic != FV2_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
+  if (p->magic != CAL_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
   return p;
 }
 static bool caldata_verify(int id) { return get_properties(id) != NULL; }
 static int caldata_save(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return -1;
-  current_props.magic = FV2_MAGIC;
+  current_props.magic = CAL_MAGIC;
   current_props.checksum = checksum(&current_props, offsetof(properties_t, checksum));
   return flash2_erase(SLOT_ADDR(id), 0x2000) && flash2_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
 }
@@ -280,10 +300,10 @@ static void cal_interpolate(freq_t f, float c[3][2]) {
   if (n < 2 || f <= cal_frequency0) i = 0;
   else if (f >= cal_frequency1) { i = n - 2; t = 1; }
   else {
-    uint32_t span = cal_frequency1 - cal_frequency0;
+    freq_t span = cal_frequency1 - cal_frequency0;
     uint64_t pos = (uint64_t)(f - cal_frequency0) * (uint32_t)(n - 1);
     i = (int)(pos / span);
-    t = (float)(uint32_t)(pos % span) / (float)span;
+    t = (float)(freq_t)(pos % span) / (float)span;
     if (i > n - 2) { i = n - 2; t = 1; }
   }
   for (int k = 0; k < 3; k++)
@@ -607,7 +627,8 @@ static int fv3_check_keys(int y) {
 }
 
 static void fv3_board_check(int rf) {
-  static const uint32_t at[3] = {10000000u, 145000000u, 1000000000u};
+  static const uint64_t at[6] = {100000u, 10000000u, 145000000u, 1000000000u, 2450000000u, 5800000000ull};
+  enum { ROWS = 6 };
   char b[64], *p;
   int y = 150;
   fill(0, 0, LCD_W, LCD_H, C_BG);
@@ -623,35 +644,38 @@ static void fv3_board_check(int rf) {
   LINE(rf & RF_LO2_FOUND ? C_GOOD : C_BAD, rf & RF_LO2_FOUND ? "Si5351 B (second mixer): answers" : "Si5351 B (second mixer): NO ANSWER");
   LINE(rf & RF_ADC_RUNNING ? C_GOOD : C_BAD, rf & RF_ADC_RUNNING ? "Receiver sampling: running" : "Receiver sampling: NOT RUNNING");
   y += 10;
-  LINE(C_MUTED, "Signal level, dB below full scale:");
+  LINE(C_MUTED, "Signal level, dB below full scale (g = gain step):");
   static const int16_t col[3] = {260, 360, 460};
   static const char *const head[3] = {"reference", "port 1", "port 2"};
   for (int k = 0; k < 3; k++) text(col[k], y, &dt_font_body, C_MUTED, C_BG, 2, head[k]);
   y += 34;
-  text(30, y + 34 * 3 + 20, &dt_font_body, C_MUTED, C_BG, 0, "Keys held:");
-  text(LCD_W / 2, 640, &dt_font_body, C_MUTED, C_BG, 1, "Press the middle key to carry on.");
-  text(LCD_W / 2, 680, &dt_font_body, C_MUTED, C_BG, 1, "Both side keys at power-on: other screen table.");
+  const int ky = y + 34 * ROWS + 20;
+  text(30, ky, &dt_font_body, C_MUTED, C_BG, 0, "Keys held:");
+  text(LCD_W / 2, 716, &dt_font_body, C_MUTED, C_BG, 1, "Press the middle key to carry on.");
+  text(LCD_W / 2, 750, &dt_font_body, C_MUTED, C_BG, 1, "Both side keys at power-on: other screen table.");
   int seen_up = 0, go = 0;                  // the middle key counts only after all keys were let go once
   while (!go) {
-    for (int i = 0; i < 3 && (rf & RF_ADC_RUNNING) && !go; i++) {
+    for (int i = 0; i < ROWS && (rf & RF_ADC_RUNNING) && !go; i++) {
       rf_meas_t m;
       int yy = y + 34 * i;
       rf_set_freq(at[i]);
       rf_measure(&m, 1500);
       const cf_t *z[3] = {&m.ref, &m.dut, &m.aux};
       fill(0, yy, LCD_W, 30, C_BG);
-      p = fmt_int(b, (int32_t)(at[i] / 1000000u)); strcpy(p, " MHz");
+      if (at[i] < 1000000u) { p = fmt_int(b, (int32_t)(at[i] / 1000u)); p += strlen(strcpy(p, " kHz  g")); }
+      else { p = fmt_int(b, (int32_t)(at[i] / 1000000u)); p += strlen(strcpy(p, " MHz  g")); }
+      p = fmt_int(p, rf_gain()); *p = 0;
       text(30, yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 0, b);
       for (int k = 0; k < 3; k++) {
         fmt_fix(b, (int32_t)(rf_level_db(z[k], 1500) * 10.0f), 1);
         text(col[k], yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 2, b);
       }
-      int k = fv3_check_keys(y + 34 * 3 + 20);
+      int k = fv3_check_keys(ky);
       if (!k) seen_up = 1;
       if (seen_up && (k & BTN_MID)) go = 1;
     }
     for (int n = 0; n < 10 && !go; n++) {
-      int k = fv3_check_keys(y + 34 * 3 + 20);
+      int k = fv3_check_keys(ky);
       if (!k) seen_up = 1;
       if (seen_up && (k & BTN_MID)) go = 1;
       delay_ms(20);

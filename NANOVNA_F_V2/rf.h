@@ -17,9 +17,14 @@ typedef struct {
 #ifdef DT_FV3
 #define RF_LO2_FOUND    4                 /* F V3: the second Si5351 (the fixed second mixer signal) answered */
 #define RF_REV_D        8                 /* F V3: board strap says Rev.D (LMX2572 synthesizers); clear = Rev.B (MAX2871) */
+int rf_gain(void);                        /* F V3: the receiver gain step in use, 0 (lowest) to 3 */
 #endif
 int  rf_init(void);                       /* returns RF_* flags */
+#ifdef DT_FV3
+void rf_set_freq(uint64_t hz);            /* 50 kHz .. 6.3 GHz; waits for the source to settle */
+#else
 void rf_set_freq(uint32_t hz);            /* 50 kHz .. 3 GHz; waits for the source to settle */
+#endif
 void rf_measure(rf_meas_t *m, uint32_t nsamp);   /* nsamp is a multiple of 10 (1500 = 1 ms) */
 int  rf_measure_s11(cf_t *g, uint32_t nsamp);    /* raw reflection (test port / reference); 0 if no data */
 float rf_level_db(const cf_t *z, uint32_t nsamp);   /* signal level, dB below full scale */

@@ -91,10 +91,11 @@ about the board.
 
 Have a SYSJOINT **NanoVNA-F V3** (4.3" screen, up to 6.3 GHz)? [`NANOVNA_F_V3/`](NANOVNA_F_V3/)
 builds the F V2 port for that board, for both its board versions (MAX2871 and
-LMX2572 synthesizers), covering 1 MHz to 4 GHz. It was written from the stock
+LMX2572 synthesizers), covering 50 kHz to 6.3 GHz with Wi-Fi, microwave, LTE and LF / MF
+bands added (on the unit tried the Wi-Fi and LTE bands are reported to read fine after calibrating; no figures yet, and LF / MF is untried). It was written from the stock
 firmware's behaviour and checked against it in an emulator. It runs on one
-Rev.B unit (board check passes, SWR readings look believable); its accuracy has
-not been measured. Its README has the install steps, the way back to stock, how it
+Rev.B unit (board check, calibration, touch and keys all work); its accuracy has
+only been checked against its own calibration load. Its README has the install steps, the way back to stock, how it
 was checked and what is known about the hardware.
 
 ## Other hardware: NanoVNA V2_2 (unofficial port)
