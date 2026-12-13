@@ -202,10 +202,13 @@ loads read swapped, say so: that is one of the things that could not be checked.
 
 ### V0.6: to 6.3 GHz, more bands, board check
 
-**V0.6 has not run on a real unit yet.** It is V0.2 with the changes below.
-The tuning arithmetic for MAX-type boards, the range to 6.3 GHz and the extra
-bands come from a separate port that ran on one Rev.B unit (MAX-type, screen ID
-008000) as its V0.2 to V0.5; the code here is that work moved onto `rf_v3.c`.
+**V0.6 has run on one unit: Rev.B, MAX-type synthesizers, screen ID 008000.**
+It installs and starts, the board check shows signal on all six rows, and after
+touch calibration and calibrating, a 50 ohm load and antennas read as expected.
+No figures were written down, and no LMX-type unit has run it. It is V0.2 with
+the changes below. The tuning arithmetic for MAX-type boards, the range to
+6.3 GHz and the extra bands come from a separate port that ran on the same unit
+as its V0.2 to V0.5; the code here is that work moved onto `rf_v3.c`.
 
 - **Range 50 kHz to 6.3 GHz.** LMX-type boards send the oscillator straight
   out above 3.2 GHz and raise the output level from 3.7 GHz; MAX-type boards
@@ -244,7 +247,8 @@ bands come from a separate port that ran on one Rev.B unit (MAX-type, screen ID
   (below 23.5 MHz), as the stock firmware does, and the wait after each
   frequency is 3 ms instead of 6 ms. LMX-type boards keep 6 ms.
 
-How V0.6 was checked, all in an emulator and a simulator, none of it on a unit:
+How V0.6 was checked before it went on that unit, in an emulator and a
+simulator:
 
 - LMX-type: at 40 frequencies from 50 kHz to 6.3 GHz and at 36 more on the
   chip's range boundaries, every register gets the same final value as from

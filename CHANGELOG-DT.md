@@ -1,6 +1,6 @@
 # Dude Tested firmware changelog
 
-## DipStick for the NanoVNA-F V3, V0.6 (fork build, not run on a unit yet)
+## DipStick for the NanoVNA-F V3, V0.6 (fork build, run on one MAX-type unit)
 - **50 kHz to 6.3 GHz**, the range of the V3's stock firmware (3 GHz before).
   LMX-type boards: oscillator straight out above 3.2 GHz, output level up from
   3.7 GHz, as stock. Frequencies are 64 bits wide in the V3 build only.
@@ -26,6 +26,10 @@
 - Checked in an emulator against the stock firmware on both board types, and
   in the simulator (165 tests): see the V3 section of `NANOVNA_F_V2/README.md`.
   The F V2, F V2 Rev.C and original F images build byte for byte as before.
+- On one Rev.B unit (MAX-type, screen ID 008000) it installs and starts, the
+  board check shows signal on all six rows, and a 50 ohm load and antennas
+  read as expected after calibrating. No figures were written down. Not run
+  on an LMX-type unit.
 
 ## DT-1.16 (4" NanoVNA-H4)
 - **MENU and BACK are always the last key, at the bottom right** (issue #100,
