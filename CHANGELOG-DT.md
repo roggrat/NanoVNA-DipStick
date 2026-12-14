@@ -1,5 +1,9 @@
 # Dude Tested firmware changelog
 
+## DipStick for the NanoVNA-F V3, V0.7.2 (fork build, checked in the emulator)
+- Board check: the frequencies line up on the right, and the units and gain
+  steps each have a column of their own.
+
 ## DipStick for the NanoVNA-F V3, V0.7.1 (fork build, run on one MAX-type unit)
 - Multi-band Scan: a row's frequency range no longer runs under its signal
   squares; it is left off when the squares need the room. There since V0.6.

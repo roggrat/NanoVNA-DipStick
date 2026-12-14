@@ -912,13 +912,17 @@ static void fv3_board_check(int rf) {
       rf_v3_port2(&p2, 1500);
       const cf_t *z[3] = {&m.ref, &m.dut, &p2};
       fill(0, yy, LCD_W, 30, C_BG);
-      if (at[i] < 1000000u) { p = fmt_int(b, (int32_t)(at[i] / 1000u)); p += strlen(strcpy(p, " kHz  g")); }
-      else { p = fmt_int(b, (int32_t)(at[i] / 1000000u)); p += strlen(strcpy(p, " MHz  g")); }
-      p = fmt_int(p, rf_v3_gain()); *p = 0;
-      text(30, yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 0, b);
+      // number, unit and gain step each in a column of their own
+      const int khz = at[i] < 1000000u;
+      const uint16_t c = m.ok ? C_TEXT : C_BAD;
+      *fmt_int(b, (int32_t)(at[i] / (khz ? 1000u : 1000000u))) = 0;
+      text(79, yy, &dt_font_body, c, C_BG, 2, b);
+      text(85, yy, &dt_font_body, c, C_BG, 0, khz ? "kHz" : "MHz");
+      b[0] = 'g'; *fmt_int(b + 1, rf_v3_gain()) = 0;
+      text(137, yy, &dt_font_body, c, C_BG, 0, b);
       for (int k = 0; k < 3; k++) {
         fmt_fix(b, (int32_t)(rf_level_db(z[k], 1500) * 10.0f), 1);
-        text(col[k], yy, &dt_font_body, m.ok ? C_TEXT : C_BAD, C_BG, 2, b);
+        text(col[k], yy, &dt_font_body, c, C_BG, 2, b);
       }
       int k = fv3_check_keys(ky);
       if (!k) seen_up = 1;
