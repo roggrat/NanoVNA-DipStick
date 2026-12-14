@@ -22,7 +22,7 @@ Ubuntu: `libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
     cargo run --release
 
     cargo run --release -- --demo        # no unit: a made-up one with an example antenna
-    cargo run --release -- --sim         # no unit: a simulated board running the built-in V0.7.1
+    cargo run --release -- --sim         # no unit: a simulated board running the built-in V0.7.2
     cargo run --release -- --sim my.bin --board-check --lmx
     cargo run --release -- --port COM5   # a named serial port
     cargo run --release -- --ports       # list likely ports
@@ -46,7 +46,7 @@ USB port show their screen and take keys and touches, but cannot scan.
 - It starts like a new unit each time, so it first asks for the touch calibration: click the three
   yellow crosses, or press any key to skip. Nothing is kept when it is switched off.
 - There is no radio. Every receiver channel hears the same steady tone, so readings mean nothing.
-- It is for DipStick builds for the F V3. Run with V0.6, V0.7 and V0.7.1; the stock firmware and
+- It is for DipStick builds for the F V3. Run with V0.6 to V0.7.2; the stock firmware and
   builds for other models have not been tried.
 - It never writes to a real unit.
 

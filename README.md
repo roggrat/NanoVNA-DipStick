@@ -56,7 +56,7 @@ matched antenna:
 | ![SWR](screenshots/app-demo-swr.png) | ![Return loss](screenshots/app-demo-return-loss.png) | ![Smith chart](screenshots/app-demo-smith.png) |
 
 It can also run firmware files with no unit at all: choose **Simulator** at the top right, then the
-built-in V0.7.1 or **Open a firmware file…** (or drop a `.bin` on the window). The file's own code
+built-in V0.7.2 or **Open a firmware file…** (or drop a `.bin` on the window). The file's own code
 runs on a simulated F V3 board, with working keys, touch screen and USB port. There is no radio
 in it, so its readings mean nothing.
 

@@ -39,8 +39,8 @@ const STALL: u32 = 1;
 const NAK: u32 = 2;
 
 /// The firmware that comes with the program.
-pub const BUILT_IN: &[u8] = include_bytes!("../assets/NanoVNA-FV3_DipStick-V0.7.1.bin");
-pub const BUILT_IN_NAME: &str = "DipStick V0.7.1 (built in)";
+pub const BUILT_IN: &[u8] = include_bytes!("../assets/NanoVNA-FV3_DipStick-V0.7.2.bin");
+pub const BUILT_IN_NAME: &str = "DipStick V0.7.2 (built in)";
 
 pub const KEY_RIGHT: u32 = 1; // PC7
 pub const KEY_MIDDLE: u32 = 2; // PC8
