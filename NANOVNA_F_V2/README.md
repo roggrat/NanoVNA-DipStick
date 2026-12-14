@@ -211,6 +211,9 @@ row when there is no room. Seen fixed on the same unit.
 **V0.7.2** lines up the frequencies and gain steps on the board check screen.
 Seen on the same unit.
 
+**V0.7.3** lets keys sent by the computer work on the board check screen, so the
+middle key can leave it from there too.
+
 **V0.7 has run on one unit: Rev.B, MAX-type synthesizers, screen ID 008000.**
 No LMX-type unit has run it, and no unit with another screen type. It is V0.6
 with a USB port added; nothing in the measuring or the screens was changed.
