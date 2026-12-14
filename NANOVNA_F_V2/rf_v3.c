@@ -16,7 +16,9 @@
  *   Below 23.5 MHz the test signal comes from the first Si5351 (CLK1) instead of synth 1.
  *   Two kinds of board exist, told apart by PC12:
  *     PC12 high: LMX2572-type synthesizers, 1 Hz steps
- *     PC12 low:  MAX2870-type synthesizers, 10 kHz steps (frequencies are rounded to 10 kHz)
+ *     PC12 low:  MAX2870-type synthesizers. Their oscillator moves in 10 kHz steps and an output
+ *                divider (1 to 128) brings it down, so the step at the output is 10 kHz from 3 GHz up
+ *                and halves with each octave below that: 78 Hz below 1.9 MHz. See rf_set_freq().
  *
  *   Si5351 A (low band signal)   SCL PB8, SDA PB9
  *   Si5351 B (44.84 MHz)         SCL PB0, SDA PB1
@@ -147,14 +149,15 @@ static void si_lo2(void) {
   si_wn(1, 42, r, 8);
   si_w(1, 16, 0x0C);
 }
-/* test signal below 23.5 MHz: Si5351 A, output 1 */
-static void si_low(uint32_t f) {
+/* test signal below 23.5 MHz: Si5351 A, output 1. f128 is the frequency in 1/128 Hz: on MAX-type
+   boards the test signal follows the first mixer signal's steps, which are not whole hertz */
+static void si_low(uint32_t f128) {
   uint8_t r[8], rdiv = 0;
-  uint32_t fm = f;
-  if (f <= 500000u) { rdiv = 0x60; fm = f * 64; }           /* extra divide by 64 */
-  else if (f <= 4000000u) { rdiv = 0x30; fm = f * 8; }      /* extra divide by 8 */
-  uint32_t a = PLL_HZ / fm;
-  int whole = si_params(r, a, PLL_HZ - a * fm, fm, rdiv);
+  uint64_t pll = (uint64_t)PLL_HZ * 128u;
+  if (f128 <= 500000u * 128u) { rdiv = 0x60; pll /= 64; }         /* extra divide by 64 */
+  else if (f128 <= 4000000u * 128u) { rdiv = 0x30; pll /= 8; }    /* extra divide by 8 */
+  uint32_t a = (uint32_t)(pll / f128);
+  int whole = si_params(r, a, (uint32_t)(pll % f128), f128, rdiv);   /* a whole number of hertz gives what it gave before */
   si_wn(0, 50, r, 8);
   si_w(0, 17, whole ? 0x6C : 0x2C);
   si_w(0, 177, 0xAC);                               /* restart the PLLs */
@@ -190,12 +193,13 @@ static const struct { uint16_t lo, hi; uint8_t c0, c1; uint16_t a0, a1; } lmx_co
   {3200, 3650, 131, 19, 138, 137}, {3650, 4200, 143, 25, 162, 142}, {4200, 4650, 135, 34, 126, 114},
   {4650, 5200, 136, 25, 195, 172}, {5200, 5750, 133, 20, 190, 163}, {5750, 6400, 151, 27, 256, 204},
 };
-static void lmx_tune(int dev, uint32_t f) {
+static void lmx_tune(int dev, uint64_t f) {
   static const uint8_t code[8] = {0, 1, 3, 5, 7, 9, 12, 14};   /* output divider 2, 4, ... 256 */
+  int direct = f > 3200000000ull;                   /* above 3.2 GHz the oscillator goes straight out, as in the stock firmware */
   int k = 7;                                        /* the largest divider that keeps the oscillator at or under 6.4 GHz */
-  while (k > 0 && ((uint64_t)f << (k + 1)) > 6400000000ull) k--;
-  uint64_t vco = (uint64_t)f << (k + 1);
-  if (vco > 6400000000ull) vco = 6400000000ull;     /* above 3.2 GHz out: not used by DipStick */
+  while (k > 0 && (f << (k + 1)) > 6400000000ull) k--;
+  uint64_t vco = direct ? f : f << (k + 1);
+  if (vco > 6400000000ull) vco = 6400000000ull;     /* the chip's limit: 6.3 GHz plus 44.99 MHz stays under it */
   int c = 0;
   while (c < 5 && vco > (uint64_t)lmx_core[c].hi * 1000000u) c++;
   uint64_t lo = (uint64_t)lmx_core[c].lo * 1000000u, span = (uint64_t)(lmx_core[c].hi - lmx_core[c].lo) * 1000000u;
@@ -204,8 +208,8 @@ static void lmx_tune(int dev, uint32_t f) {
   uint32_t amp = lmx_core[c].a0 - (uint32_t)((lmx_core[c].a0 - lmx_core[c].a1) * pos / span);
   uint32_t n = (uint32_t)(vco / XTAL), num = (uint32_t)(vco % XTAL);
   lmx_write(dev, 0x4E0000 | (cap << 1) | 1);
-  lmx_write(dev, 0x4B0800 | (uint32_t)code[k] << 6);
-  lmx_write(dev, 0x2DC61F);
+  lmx_write(dev, 0x4B0800 | (direct ? 0u : (uint32_t)code[k] << 6));
+  lmx_write(dev, direct ? 0x2DCE1F : 0x2DC61F);     /* which of the two takes the output: divider or oscillator */
   lmx_write(dev, 0x2B0000 | (num & 0xFFFF));
   lmx_write(dev, 0x2A0000 | (num >> 16));
   lmx_write(dev, 0x273600);
@@ -214,7 +218,7 @@ static void lmx_tune(int dev, uint32_t f) {
   lmx_write(dev, 0x144048 | (uint32_t)(c + 1) << 11);
   lmx_write(dev, 0x110000 | amp);
   lmx_write(dev, 0x2C0FA3);
-  lmx_write(dev, 0x2C0AA3);                         /* output on, the level stock uses below 3.7 GHz */
+  lmx_write(dev, f < 3700000000ull ? 0x2C0AA3 : 0x2C0FA3);   /* output on, at the level stock uses below and from 3.7 GHz */
   lmx_write(dev, 0x00201C);                         /* start the chip's calibration */
 }
 
@@ -224,33 +228,65 @@ static void max_init(void) {
   for (int n = 0; n < 2; n++)
     for (int k = 0; k < 12; k++) max_write(n, init[k % 6]);   /* R5 down to R0, twice */
 }
-static void max_tune(int n, uint32_t f) {
-  uint32_t khz = f / 1000u, d = 0;                  /* output divider 2^d: the oscillator runs at 3 GHz or more */
-  while (d < 7 && (khz << d) < 3000000u) d++;
-  uint32_t vco = khz << d;
+#define MAX_STEP 10000u           /* the oscillator's step: 24 MHz / 2400 */
+/* the output divider, as a power of two, that puts the oscillator at 3 GHz or more; f128 in 1/128 Hz */
+static int max_div(uint64_t f128) {
+  int d = 0;
+  while (d < 7 && (f128 << d) < (uint64_t)3000000000u * 128u) d++;
+  return d;
+}
+/* synth n to `steps` oscillator steps of 10 kHz, divided by 2^d at the output */
+static void max_tune(int n, uint32_t steps, int d) {
+  uint32_t khz = (uint32_t)((((uint64_t)steps * MAX_STEP) >> d) / 1000u);     /* what comes out, in whole kHz */
   /* Register 2: the stock firmware halves the charge pump current from 2569.001 to 2783.999 MHz.
      (Outside that range it sends the normal value to synth 2 only; here each synth gets its own.) */
   max_write(n, khz >= 2569001u && khz < 2784000u ? 0x10004EC2 : 0x10005EC2);
   /* Register 4: divider and output level (synth 1 steps up at 5.3 GHz, synth 2 at 4.3 GHz) */
-  max_write(n, 0x618E0004u | (d << 20) | (n ? (khz < 4300000u ? 0x28 : 0x30) : (khz < 5300000u ? 0x20 : 0x30)));
-  max_write(n, (vco / 24000u) << 15 | ((vco % 24000u) / 10u) << 3);
+  max_write(n, 0x618E0004u | ((uint32_t)d << 20) | (n ? (khz < 4300000u ? 0x28 : 0x30) : (khz < 5300000u ? 0x20 : 0x30)));
+  max_write(n, (steps / 2400u) << 15 | (steps % 2400u) << 3);
 }
 
 /* ---------------- tuning ---------------- */
-static void v3_tune(uint32_t f) {
+static void v3_tune(uint64_t f) {
   static const uint8_t pd[3] = {0x80, 0x80, 0x80};
+  /* MAX type: neither synth can make every frequency, and the receiver only hears the test signal
+     when the two are exactly 44.99 MHz apart. So put the first mixer signal (synth 2) on its nearest
+     step, and the test signal exactly 44.99 MHz below that. Below 23.5 MHz the Si5351 makes it;
+     above, synth 1 can, because it is the lower of the two: its divider is the same or larger, so
+     its steps are the same or finer, and 44.99 MHz is a whole number of them. The test signal is
+     then never further from the frequency asked for than half a step of synth 2. (Rounding the
+     frequency asked for to 10 kHz, as this file did before, put a 137 kHz request on 140 kHz.) */
+  int d2 = 0;
+  uint32_t s2 = 0;
+  uint64_t f128 = f * 128u;                          /* the test signal, in 1/128 Hz */
+  if (!is_lmx) {
+    d2 = max_div((f + IF1_HZ) * 128u);
+    s2 = (uint32_t)((((f + IF1_HZ) << d2) + MAX_STEP / 2) / MAX_STEP);
+    f128 = (((uint64_t)s2 * MAX_STEP * 128u) >> d2) - (uint64_t)IF1_HZ * 128u;
+  }
+  static uint8_t max1_off;                           /* MAX type: synth 1 has been switched off for the low band */
   if (f < LOW_LIMIT) {
     if (is_lmx) lmx_off();
+    else if (!max1_off) {                            /* synth 1 is not the source here: off, with the two words the stock firmware sends */
+      max_write(0, 0x00000000);
+      max_write(0, 0x00000004);
+      max1_off = 1;
+    }
     si_w(0, 3, 0xFE);
     si_wn(0, 17, pd, 3);
-    si_low(f);
+    si_low((uint32_t)f128);
     if (is_lmx) lmx_tune(2, f + IF1_HZ);
-    else max_tune(1, f + IF1_HZ);
+    else max_tune(1, s2, d2);
   } else {
+    max1_off = 0;                                    /* max_tune() below sends registers 2, 4 and 0, which turns it on again */
     si_w(0, 3, 0xFE);
     si_wn(0, 17, pd, 3);
     if (is_lmx) { lmx_tune(1, f); lmx_tune(2, f + IF1_HZ); }
-    else { max_tune(0, f); max_tune(1, f + IF1_HZ); }
+    else {
+      int d1 = max_div(f128);
+      max_tune(0, (uint32_t)((f128 << d1) / ((uint64_t)MAX_STEP * 128u)), d1);
+      max_tune(1, s2, d2);
+    }
   }
 }
 
@@ -262,7 +298,7 @@ int main(int argc, char **argv) {                   /* v3check <lmx 0|1> <Hz> | 
     si_init(0); si_init(1);
     if (is_lmx) lmx_init(); else max_init();
     si_lo2();
-  } else v3_tune((uint32_t)strtoul(argv[2], 0, 10));
+  } else v3_tune(strtoull(argv[2], 0, 10));
   return 0;
 }
 #else
@@ -383,7 +419,7 @@ int rf_init(void) {
   if (is_lmx) { PIN_HI(GPIOE, 3); PIN_HI(GPIOE, 2); }       /* chip selects idle high */
   int flags = 0;
   if (si_init(0)) flags |= RF_SI5351_FOUND;
-  si_init(1);
+  if (si_init(1)) flags |= RF_LO2_FOUND;
   if (is_lmx) lmx_init(); else max_init();
   si_lo2();
   delay_ms(100);
@@ -394,22 +430,20 @@ int rf_init(void) {
 }
 
 int rf_v3_lmx(void) { return is_lmx; }
+int rf_v3_gain(void) { return gain; }
 
-void rf_set_freq(uint32_t f) {
+void rf_set_freq(uint64_t f) {
   static int8_t mode = -1;                           /* 0 = Si5351, 1 = synthesizer */
-  static uint32_t last;
-  if (!is_lmx) {                                     /* 10 kHz steps on this kind of board */
-    f = (f + 5000u) / 10000u * 10000u;
-    if (f < 50000u) f = 50000u;
-  }
+  static uint64_t last;
   if (f == last && mode >= 0) return;                /* already there (one-frequency modes) */
   last = f;
   int m = f >= LOW_LIMIT;
   v3_tune(f);
   PIN_LO(GPIOE, 0);
   PIN_SET(GPIOA, 7, m);
-  /* settling: the synthesizers re-tune their oscillator each time */
-  delay_ms(m != mode ? 30 : 6);
+  /* settling: the synthesizers re-tune their oscillator each time. (The stock firmware waits 1 ms.
+     MAX type: 3 ms is what the port that ran on a Rev.B unit before this one used, on every band.) */
+  delay_ms(m != mode ? 30 : is_lmx ? 6 : 3);
   mode = (int8_t)m;
 }
 
@@ -440,6 +474,17 @@ static int measure_pair(cf_t *ref, cf_t *dut, uint32_t n, int *lo, int *hi) {
 void rf_measure(rf_meas_t *m, uint32_t n) {
   m->ok = measure_pair(&m->ref, &m->dut, n, &m->lo, &m->hi);
   m->aux = m->ref;                                   /* no internal standard known on this board */
+}
+
+/* Port 2, for the board check: the switch pins as the stock firmware sets them for its port 2
+   reading (PC3 low, PC4, PC5, PA1 and PA5 high). DipStick measures on port 1 only; the next
+   reading through measure_pair() puts the switches back. */
+void rf_v3_port2(cf_t *z, uint32_t n) {
+  PIN_LO(GPIOC, 3);
+  PIN_HI(GPIOC, 5); PIN_HI(GPIOA, 1); PIN_HI(GPIOA, 5); PIN_HI(GPIOC, 4);
+  rd = adc_wr();
+  adc_skip(SETTLE); adc_acc(n, z, 0, 0);
+  sw_bridge(SW_REF);
 }
 
 int rf_measure_s11(cf_t *g, uint32_t n) {

@@ -280,6 +280,28 @@ static void lcd_window(int x, int y, int w, int h) {
   LCD_CMD = 0x2C00;
 }
 
+#ifdef DT_FV3
+/* One pixel read back from the screen, exactly as the V3's stock firmware does it for its "capture"
+   command: a window of that pixel, read memory, one word to throw away, then red and green in one
+   word and blue in the top of the next. */
+void lcd_read_start(int y) {                 /* row y from its left end; then lcd_read_word() as often as wanted */
+  lcd_reg(0x2A00, 0); lcd_reg(0x2A01, 0); lcd_reg(0x2A02, (LCD_W - 1) >> 8); lcd_reg(0x2A03, (LCD_W - 1) & 0xFF);
+  lcd_reg(0x2B00, y >> 8); lcd_reg(0x2B01, y & 0xFF); lcd_reg(0x2B02, y >> 8); lcd_reg(0x2B03, y & 0xFF);
+  LCD_CMD = 0x2E00;
+}
+uint16_t lcd_read_word(void) { return LCD_DAT; }
+uint16_t lcd_read_px(int x, int y) {
+  int x1 = x + 1, y1 = y + 1;
+  lcd_reg(0x2A00, x >> 8); lcd_reg(0x2A01, x & 0xFF); lcd_reg(0x2A02, x1 >> 8); lcd_reg(0x2A03, x1 & 0xFF);
+  lcd_reg(0x2B00, y >> 8); lcd_reg(0x2B01, y & 0xFF); lcd_reg(0x2B02, y1 >> 8); lcd_reg(0x2B03, y1 & 0xFF);
+  LCD_CMD = 0x2E00;
+  uint16_t a = LCD_DAT;
+  a = LCD_DAT;
+  uint16_t b = LCD_DAT;
+  return (uint16_t)((a & 0xF800) | ((a & 0xFC) << 3) | (b >> 11));
+}
+#endif
+
 void fill(int x, int y, int w, int h, uint16_t c) {
   if (x < 0) { w += x; x = 0; }
   if (y < 0) { h += y; y = 0; }

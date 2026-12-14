@@ -1,5 +1,51 @@
 # Dude Tested firmware changelog
 
+## DipStick for the NanoVNA-F V3, V0.7 (fork build, run on one MAX-type unit)
+- **USB serial port** while DipStick runs (0483:5740). New `usb.c`: the F103-style
+  device controller driven directly, CDC ACM, the build's one interrupt.
+- **Commands:** `version`, `capture` (the screen, raw), `capture rle` (as runs),
+  `key l|m|r [long]`, `touch x y`, `release`, `sweep`, `frequencies`, `data`,
+  `scan start stop points` (up to 1001 points, changes nothing the screens
+  use), `cal`, `lcdread`.
+- A key or touch from the computer stays down until the screen has read it.
+- Board check screen: a line saying how far the computer got with the port.
+- Nothing in the measuring or the screens changed; the F V2, F V2 Rev.C and
+  original F images build byte for byte as before.
+- Checked in an emulator with a USB controller model on both board types, then
+  on one Rev.B unit (MAX-type, screen ID 008000): port, capture, keys and scans
+  work. `touch` not yet tried on hardware.
+
+## DipStick for the NanoVNA-F V3, V0.6 (fork build, run on one MAX-type unit)
+- **50 kHz to 6.3 GHz**, the range of the V3's stock firmware (3 GHz before).
+  LMX-type boards: oscillator straight out above 3.2 GHz, output level up from
+  3.7 GHz, as stock. Frequencies are 64 bits wide in the V3 build only.
+- **MAX-type boards tune in the synthesizers' own steps.** Every frequency was
+  rounded to 10 kHz, so 137 kHz was measured at 140 kHz and 14.074 MHz at
+  14.070 MHz. The first mixer signal now goes on its nearest step and the test
+  signal exactly 44.99 MHz below it: within 5 kHz from 2955 MHz up, 78 Hz at
+  14 MHz, 39 Hz below 1.88 MHz. LMX-type boards are sent what they were sent.
+- **Board check screen:** hold the left key while switching on. Synthesizer
+  type, screen ID, both Si5351 chips, the sampler, and the signal level on the
+  reference, port 1 and port 2 at six frequencies, with the gain step.
+- **17 more bands in three more groups:** Wi-Fi / Microwave (Wi-Fi 2.4, Wi-Fi 5,
+  13cm, 9cm, 5cm), LTE / Cellular (ten rows, LTE 600 to LTE 3500) and LF / MF
+  (2200m, 630m). Band, group and calibration rows show their frequency range.
+- **Six calibration ranges:** the third starts at 475 MHz here (LTE 600 and
+  700), and there are two more, 3 to 6.3 GHz and 50 to 1500 kHz. Seven
+  calibrations fit under the stock settings by keeping the three tables one
+  port needs. **Calibrate again after installing:** V0.2's are not read.
+- MAX-type boards: synth 1 off below 23.5 MHz, as stock; 3 ms wait after each
+  frequency instead of 6 ms.
+- Version numbers 0.3 to 0.5 belong to the separate port this work comes from
+  (it ran on one Rev.B unit), so this one is V0.6.
+- Checked in an emulator against the stock firmware on both board types, and
+  in the simulator (165 tests): see the V3 section of `NANOVNA_F_V2/README.md`.
+  The F V2, F V2 Rev.C and original F images build byte for byte as before.
+- On one Rev.B unit (MAX-type, screen ID 008000) it installs and starts, the
+  board check shows signal on all six rows, and a 50 ohm load and antennas
+  read as expected after calibrating. No figures were written down. Not run
+  on an LMX-type unit.
+
 ## DT-1.16 (4" NanoVNA-H4)
 - **MENU and BACK are always the last key, at the bottom right** (issue #100,
   asked for by mikepesh). The key that leaves a screen sat in five different

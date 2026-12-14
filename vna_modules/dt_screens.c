@@ -68,10 +68,10 @@ char *dt_fmt_fixed(char *p, float v, int decimals) {
 
 static char *cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
-char *dt_fmt_freq(char *p, uint32_t hz) {
+char *dt_fmt_freq(char *p, dt_freq_t hz) {
   if (hz >= 1000000) { p = dt_fmt_fixed(p, hz / 1e6f, hz >= 100000000 ? 2 : 3); return cat(p, " MHz"); }
   if (hz >= 1000)    { p = dt_fmt_fixed(p, hz / 1e3f, hz >= 100000 ? 0 : 1);    return cat(p, " kHz"); }
-  p = dt_fmt_uint(p, hz);
+  p = dt_fmt_uint(p, (uint32_t)hz);
   return cat(p, " Hz");
 }
 
@@ -308,6 +308,14 @@ static void build_list(const dt_model_t *m, int row_h) {
     dt_text(x, y + (row_h - dt_font_big.height) / 2, &dt_font_big, sel ? T->accent_text : T->text, DT_LEFT, it->label);
     int r = DT_W - 14;
     if (sel) { tri_right(r - 4, y + row_h / 2, 6, T->accent_text); r -= 16; }
+#ifdef DT_FV3
+    if (it->sub) {
+      int sx = x + dt_text_width(&dt_font_big, it->label) + 8;
+      int room = r - (it->value ? dt_text_width(&dt_font_small, it->value) + 8 : 0);
+      if (sx + dt_text_width(&dt_font_small, it->sub) <= room)
+        dt_text(sx, y + (row_h - dt_font_small.height) / 2 + 2, &dt_font_small, sel ? T->accent_text : T->muted, DT_LEFT, it->sub);
+    }
+#endif
     if (it->value) {
       dt_color_t vc = it->value_good ? T->good : it->value_warn ? T->warn : (sel ? T->accent_text : T->muted);
       dt_text(r, y + (row_h - dt_font_small.height) / 2, &dt_font_small, vc, DT_RIGHT, it->value);
@@ -354,7 +362,7 @@ static void build_owner(const dt_model_t *m) { (void)m; }
 #define G_W 296
 #define G_H 92
 
-static int graph_x(const dt_model_t *m, uint32_t f) {
+static int graph_x(const dt_model_t *m, dt_freq_t f) {
   if (m->f1 <= m->f0) return G_X;
   if (f < m->f0) f = m->f0;
   if (f > m->f1) f = m->f1;
@@ -458,7 +466,7 @@ static void build_check(const dt_model_t *m) {
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, "dip is outside");
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, "the sweep");
     } else if (dir) {
-      uint32_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
+      dt_freq_t diff = m->f_dip > m->target ? m->f_dip - m->target : m->target - m->f_dip;
       char *p = cat(b2, "dip is "); dt_fmt_freq(p, diff);
       dt_text(DT_W - 14, y + 7, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b2));
       dt_text(DT_W - 14, y + 21, &dt_font_small, T->muted, DT_RIGHT, dir < 0 ? "below target" : "above target");
@@ -485,7 +493,7 @@ static void build_check(const dt_model_t *m) {
   if (m->ref_curve && m->ref_n >= 2) {             // saved result, thin and muted under the live curve
     int16_t *pts = dt_pts;
     for (int i = 0; i < m->ref_n; i++) {
-      pts[2 * i] = graph_x(m, m->ref_f0 + (uint32_t)((uint64_t)(m->ref_f1 - m->ref_f0) * i / (m->ref_n - 1)));
+      pts[2 * i] = graph_x(m, m->ref_f0 + (dt_freq_t)((uint64_t)(m->ref_f1 - m->ref_f0) * i / (m->ref_n - 1)));
       pts[2 * i + 1] = graph_y(m->ref_curve[i] / 100.0f);
     }
     dt_polyline(pts, m->ref_n, 1, T->text);
