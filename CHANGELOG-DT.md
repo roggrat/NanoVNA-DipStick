@@ -1,5 +1,20 @@
 # Dude Tested firmware changelog
 
+## DipStick for the NanoVNA-F V3, V0.7 (fork build, run on one MAX-type unit)
+- **USB serial port** while DipStick runs (0483:5740). New `usb.c`: the F103-style
+  device controller driven directly, CDC ACM, the build's one interrupt.
+- **Commands:** `version`, `capture` (the screen, raw), `capture rle` (as runs),
+  `key l|m|r [long]`, `touch x y`, `release`, `sweep`, `frequencies`, `data`,
+  `scan start stop points` (up to 1001 points, changes nothing the screens
+  use), `cal`, `lcdread`.
+- A key or touch from the computer stays down until the screen has read it.
+- Board check screen: a line saying how far the computer got with the port.
+- Nothing in the measuring or the screens changed; the F V2, F V2 Rev.C and
+  original F images build byte for byte as before.
+- Checked in an emulator with a USB controller model on both board types, then
+  on one Rev.B unit (MAX-type, screen ID 008000): port, capture, keys and scans
+  work. `touch` not yet tried on hardware.
+
 ## DipStick for the NanoVNA-F V3, V0.6 (fork build, run on one MAX-type unit)
 - **50 kHz to 6.3 GHz**, the range of the V3's stock firmware (3 GHz before).
   LMX-type boards: oscillator straight out above 3.2 GHz, output level up from

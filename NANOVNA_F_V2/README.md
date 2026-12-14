@@ -191,6 +191,8 @@ Before you try it:
   1.88 MHz). Up to V0.2 every frequency was rounded to 10 kHz there.
 - Hold the **left key** while switching on for the board check screen (V0.6):
   see below.
+- From V0.7 the unit is a USB serial port while DipStick runs: screen capture,
+  keys, touch and sweeps from a computer. See below.
 - The backlight runs at full brightness, and the buzzer is not used.
 - The picture fills the panel: 480 x 798 of its 480 x 800 pixels.
 - Calibrate before you judge a reading: nothing is calibrated out of the box.
@@ -199,6 +201,55 @@ If you test it, open an issue with: what the start screen says, the screen ID
 from the About line, whether the screen and touch work, and what Antenna Check
 shows after a calibration with a 50 ohm load fitted. If inductive and capacitive
 loads read swapped, say so: that is one of the things that could not be checked.
+
+### V0.7: USB serial port, screen capture, control from a computer
+
+**V0.7 has run on one unit: Rev.B, MAX-type synthesizers, screen ID 008000.**
+No LMX-type unit has run it, and no unit with another screen type. It is V0.6
+with a USB port added; nothing in the measuring or the screens was changed.
+
+While DipStick runs, the unit is a USB serial port (ID 0483:5740, named
+"NanoVNA-F V3 DipStick"). No key has to be held. Send a line ending in a
+carriage return; the answer is that line, the answer itself, then `ch> `, as on
+the other NanoVNAs. One command at a time: wait for `ch> ` before the next.
+
+| Command | What it does |
+|---|---|
+| `version` | Firmware name, synthesizer type, screen ID, and the three clock registers that decide where USB's 48 MHz comes from |
+| `capture` | The screen as it is: 800 rows of 480 pixels from the top, two bytes a pixel, high byte first (5 bits red, 6 green, 5 blue). 768,000 bytes |
+| `capture rle` | The same picture as runs: two bytes of colour, then one byte, the run's length less one. A menu screen is about 70 KB |
+| `key l`, `key m`, `key r` | Presses the left, middle or right key. A second word (`key m long`) holds it 0.8 s |
+| `touch x y`, `release` | A finger down at that pixel of the picture, or moved there; then lifted |
+| `sweep` | Start, stop and points of the sweep the screen is running |
+| `frequencies`, `data` | Its frequencies, and its last readings as `real imaginary` lines |
+| `scan start stop points` | Measures now, 50000 to 6300000000 Hz and 1 to 1001 points: `frequency real imaginary` a line. Changes nothing the screens use |
+| `cal` | `applied start stop points`, or `none` |
+| `lcdread row words` | Words read from one row in one go, in hex: a diagnostic for a faster capture |
+
+- Readings from `data` and `scan` are corrected when a calibration is applied.
+  A scan outside the calibrated range uses the nearest end of it.
+- A key or a touch stays down until the screen has read it, so one sent while
+  the unit is busy is not lost. `scan` waits for the screen's own sweep to end.
+- Reading the screen takes about 2 s, and the unit pauses its sweep meanwhile.
+- The board check screen has a line saying how far the computer got with the
+  port: useful in a report if the port does not appear.
+- This is the build's only interrupt. If the computer stops reading, or the
+  bus is stuck in reset, the unit carries on after at most a second.
+
+On that unit: the port appears a few seconds after power-on, `capture` and
+`capture rle` give the same correct picture, the keys act, and scans of 101
+points (1.25 s) and of 201 points over the whole range (2.4 s) come back whole.
+`touch` has been tried in the emulator only. The clock registers it reports
+(`8831640A 02000000 0000030D`) suggest its bootloader leaves USB on the chip's
+internal 48 MHz oscillator, as the stock firmware sets it; the firmware also
+sets the crystal-derived clock, for a bootloader that does not.
+
+Before it went on the unit it was checked in an emulator with a model of the
+USB controller and a scripted computer, on both board types: enumeration,
+every command, a captured picture compared with what was drawn, a computer
+that stops reading, a re-plug, and a bus held in reset. The checks listed for
+V0.6 below were repeated and give the same results, and the F V2, F V2 Rev.C
+and original F images build byte for byte as before.
 
 ### V0.6: to 6.3 GHz, more bands, board check
 

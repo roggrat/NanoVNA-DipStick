@@ -251,7 +251,13 @@ static void dt_results_write(const void *buf) {
 // Time
 //------------------------------------------------------------------------------
 static systime_t chVTGetSystemTimeX(void) { return now_ms(); }
+#ifdef DT_FV3
+static void usb_task(int top);              // a command from the computer, if one is waiting (further down)
+#endif
 static void chThdSleepMilliseconds(int ms) {
+#ifdef DT_FV3
+  usb_task(0);                              // every screen waits here, with its picture complete
+#endif
   uint32_t t = now_ms();
   // the turn count is a backstop (about twice as long), so a stopped timer could never hang the unit
   for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) spin(200);
@@ -343,6 +349,9 @@ static bool sweep(bool break_on_operation) {
       apply_error_term(d, c);
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+#ifdef DT_FV3
+    usb_task(0);                            // between two points: nothing is being drawn
+#endif
     if (break_on_operation) {
       input_poll();
       if (operation_requested) return false;
@@ -472,9 +481,29 @@ static void lcd_bulk(int x, int y, int w, int h) {
 //------------------------------------------------------------------------------
 #define KEY_DEBOUNCE_MS 20
 #define KEY_LONG_MS     500
+#ifdef DT_FV3
+// A key or a touch sent by the computer (the commands are further down). Each stays down until the
+// screen has read it, so one sent while the unit is busy is not lost, and lets go by itself if no
+// screen ever does.
+static uint8_t usb_key, usb_key_seen, usb_touch;    // usb_touch: 1 down, 2 to be let go once it has been read
+static uint16_t usb_key_hold;
+static uint32_t usb_key_until, usb_touch_until;
+static int usb_touch_x, usb_touch_y;
+static int usb_touch_on(void) {
+  if (usb_touch && (int32_t)(now_ms() - usb_touch_until) >= 0) usb_touch = 0;
+  return usb_touch;
+}
+#endif
 static int get_buttons(void) {
   int b = buttons();
-  return (b & BTN_LEFT ? BUTTON_DOWN : 0) | (b & BTN_RIGHT ? BUTTON_UP : 0) | (b & BTN_MID ? BUTTON_PUSH : 0);
+  int r = (b & BTN_LEFT ? BUTTON_DOWN : 0) | (b & BTN_RIGHT ? BUTTON_UP : 0) | (b & BTN_MID ? BUTTON_PUSH : 0);
+#ifdef DT_FV3
+  if (usb_key) {
+    if ((int32_t)(now_ms() - usb_key_until) >= 0) usb_key = 0;
+    else r |= usb_key;
+  }
+#endif
+  return r;
 }
 // A fresh press of each key since the last call
 static uint16_t btn_check(void) {
@@ -482,6 +511,9 @@ static uint16_t btn_check(void) {
   if (now - last_button_down_ticks < KEY_DEBOUNCE_MS) return 0;
   int cur = get_buttons(), down = cur & ~last_button;
   uint16_t st = 0;
+#ifdef DT_FV3
+  if ((cur & usb_key) && !usb_key_seen) { usb_key_seen = 1; usb_key_until = now + usb_key_hold; }
+#endif
   if (cur != last_button) last_button_down_ticks = now;
   last_button = (uint16_t)cur;
   if (down & BUTTON_PUSH) st |= EVT_BUTTON_SINGLE_CLICK;
@@ -510,6 +542,13 @@ static int touch_down, touch_px, touch_py;  // last position, real pixels
 
 static int touch_sample(void) {
   int rx, ry;
+#ifdef DT_FV3
+  if (usb_touch_on()) {
+    if (usb_touch == 2 && touch_down) { usb_touch = 0; return 0; }
+    touch_px = usb_touch_x; touch_py = usb_touch_y;
+    return 1;
+  }
+#endif
   if (!config.touch_ok || !touch_raw(&rx, &ry)) return 0;
   int a = config.touch[0] ? ry : rx, b = config.touch[0] ? rx : ry;
   touch_px = TC_X0 + (a - config.touch[1]) * (TC_X1 - TC_X0) / config.touch[2];
@@ -598,6 +637,9 @@ static void input_poll(void) {
   int rx, ry;
   if (get_buttons() != last_button) operation_requested |= OP_LEVER;
   if (config.touch_ok && touch_raw(&rx, &ry)) operation_requested |= OP_TOUCH;
+#ifdef DT_FV3
+  if (usb_touch_on()) operation_requested |= OP_TOUCH;
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -641,6 +683,185 @@ __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
 #endif
 
 #ifdef DT_FV3
+// The USB serial port (usb.c). The computer sends a line, the answer starts with that line and ends
+// with "ch> ", as on the other NanoVNAs. One command at a time: wait for "ch> " before the next.
+//   version           what this firmware is and what it found on the board
+//   capture           the screen as it is: 800 rows of 480 pixels from the top, two bytes a pixel,
+//                     high byte first (5 bits red, 6 green, 5 blue)
+//   capture rle       the same picture as runs: two bytes of colour, then one byte, the run's length
+//                     less one. Runs go on across row ends until all 384000 pixels are sent.
+//   key l|m|r [long]  press the left, middle or right key (long: held 0.8 s)
+//   touch x y         a finger down at that pixel of the picture, or moved there; release lifts it
+//   sweep             start, stop and points of the sweep the screen is running
+//   frequencies       its frequencies, one a line
+//   data              its last readings, "real imaginary" a line (corrected if a calibration is on)
+//   scan f0 f1 n      measure n points from f0 to f1 Hz now: "frequency real imaginary" a line.
+//                     Changes nothing the screens use. Waits for the screen's own sweep to end.
+//   cal               "applied start stop points" or "none"
+//   lcdread y n       n words (up to 960) read from row y in one go, in hex: for working out how
+//                     this panel packs a row, which a faster capture needs
+#include "usb.h"
+static void usb_puts(const char *s) { usb_send(s, strlen(s)); }
+static void usb_hex(uint32_t v, int digits) { char b[12]; b[0] = ' '; fmt_hex(b + 1, v, digits); usb_puts(b); }
+static char *usb_fmt_u64(char *b, uint64_t v) {
+  char t[20]; int n = 0;
+  do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+  while (n) *b++ = t[--n];
+  *b = 0;
+  return b;
+}
+static char *usb_fmt_f(char *b, float v) {              // six decimals
+  if (v > 2000) v = 2000;
+  if (v < -2000) v = -2000;
+  return fmt_fix(b, (int32_t)(v * 1000000.0f + (v < 0 ? -0.5f : 0.5f)), 6);
+}
+static int usb_line(freq_t f, int with_f, const float *d) {     // one line of a sweep
+  char b[56], *p = b;
+  if (with_f) p = usb_fmt_u64(p, f);
+  if (d) {
+    if (with_f) *p++ = ' ';
+    p = usb_fmt_f(p, d[0]); *p++ = ' '; p = usb_fmt_f(p, d[1]);
+  }
+  *p++ = '\r'; *p++ = '\n';
+  return usb_send(b, (uint32_t)(p - b));
+}
+// The rest of the line if it starts with this word
+static const char *usb_arg(const char *cmd, const char *word) {
+  size_t n = strlen(word);
+  return !strncmp(cmd, word, n) && (!cmd[n] || cmd[n] == ' ') ? cmd + n : NULL;
+}
+static const char *usb_num(const char *p, uint64_t *v) {
+  uint64_t x = 0;
+  if (!p) return NULL;
+  while (*p == ' ') p++;
+  if (*p < '0' || *p > '9') return NULL;
+  while (*p >= '0' && *p <= '9') x = x * 10 + (uint32_t)(*p++ - '0');
+  *v = x;
+  return p;
+}
+static void usb_capture(int rle) {
+  uint8_t b[192];
+  int n = 0, run = 0;
+  uint16_t last = 0;
+  for (int y = 0; y < LCD_H; y++)
+    for (int x = 0; x < LCD_W; x++) {
+      uint16_t v = lcd_read_px(x, y);
+      if (rle) {
+        if (run && v == last && run < 256) { run++; continue; }
+        if (run) { b[n++] = (uint8_t)(last >> 8); b[n++] = (uint8_t)last; b[n++] = (uint8_t)(run - 1); }
+        last = v; run = 1;
+      } else { b[n++] = (uint8_t)(v >> 8); b[n++] = (uint8_t)v; }
+      if (n == sizeof b) { if (!usb_send(b, sizeof b)) return; n = 0; }
+    }
+  if (run) { b[n++] = (uint8_t)(last >> 8); b[n++] = (uint8_t)last; b[n++] = (uint8_t)(run - 1); }
+  usb_send(b, (uint32_t)n);
+}
+static void usb_scan(freq_t lo, freq_t hi, int n) {
+  bool apply = (cal_status & CALSTAT_APPLY) != 0;
+  for (int i = 0; i < n; i++) {
+    freq_t f = n > 1 ? lo + (freq_t)((uint64_t)(hi - lo) * (uint32_t)i / (uint32_t)(n - 1)) : lo;
+    cf_t g;
+    rf_set_freq(f);
+    rf_measure_s11(&g, sweep_nsamp);
+    float d[2] = {g.re, g.im};
+    if (apply) { float c[3][2]; cal_interpolate(f, c); apply_error_term(d, c); }
+    if (!usb_line(f, 1, d)) return;                 // nobody is reading
+  }
+}
+static void usb_task(int top) {
+  static uint8_t busy, have;
+  static uint32_t since;
+  static char cmd[40];
+  const char *a;
+  uint64_t v[3];
+  if (busy) return;
+  if (!have) {
+    if (!usb_command(cmd, sizeof cmd)) return;
+    have = 1; since = now_ms();
+  }
+  // Some commands wait for their moment (but never longer than 3 s): a measurement for the main
+  // loop, a key for the one before it to have been let go and seen to be, a touch for the last
+  // release to have been seen.
+  if (now_ms() - since < 3000u) {
+    if (!top && usb_arg(cmd, "scan")) return;
+    if (usb_arg(cmd, "key") && (usb_key || last_button)) return;
+    if (usb_arg(cmd, "touch") && usb_touch == 2) return;
+  }
+  busy = 1; have = 0;
+  usb_puts(cmd); usb_puts("\r\n");
+  if ((a = usb_arg(cmd, "capture"))) usb_capture(*a != 0);
+  else if (usb_arg(cmd, "version")) {
+    static const uint8_t reg[3] = {0x04, 0x30, 0x54};   // the three registers that decide where USB's 48 MHz comes from
+    usb_puts("DipStick " DT_FV2_NAME DT_FV2_VERSION "\r\nSynthesizers: ");
+    usb_puts(rf_v3_lmx() ? "LMX type" : "MAX type");
+    usb_puts("\r\nScreen ID:");
+    for (int i = 0; i < 3; i++) usb_hex(lcd_id[i], 2);
+    usb_puts("\r\nClock:");
+    for (int i = 0; i < 3; i++) usb_hex(REG(0x40021000u + reg[i]), 8);
+    usb_puts("\r\n");
+  } else if ((a = usb_arg(cmd, "key"))) {
+    while (*a == ' ') a++;
+    int k = *a == 'l' ? BUTTON_DOWN : *a == 'm' ? BUTTON_PUSH : *a == 'r' ? BUTTON_UP : 0;
+    if (k) {
+      usb_key_hold = strchr(a, ' ') ? 800 : 60;     // a second word: a long press
+      usb_key_seen = 0;
+      usb_key_until = now_ms() + 3000u;
+      usb_key = (uint8_t)k;
+    } else usb_puts("key l|m|r [long]\r\n");
+  } else if ((a = usb_arg(cmd, "touch"))) {
+    if (usb_num(usb_num(a, &v[0]), &v[1]) && v[0] < LCD_W && v[1] < LCD_H) {
+      usb_touch_x = (int)v[0]; usb_touch_y = (int)v[1];
+      usb_touch_until = now_ms() + 5000u;
+      usb_touch = 1;
+    } else usb_puts("touch x y\r\n");
+  } else if (usb_arg(cmd, "release")) {
+    if (usb_touch) { usb_touch = 2; usb_touch_until = now_ms() + 3000u; }
+  } else if (usb_arg(cmd, "sweep")) {
+    char b[56], *p = usb_fmt_u64(b, frequency0);
+    *p++ = ' '; p = usb_fmt_u64(p, frequency1);
+    *p++ = ' '; p = fmt_int(p, sweep_points);
+    usb_puts(b); usb_puts("\r\n");
+  } else if (usb_arg(cmd, "frequencies")) {
+    for (int i = 0; i < sweep_points && usb_line(getFrequency(i), 1, NULL); i++) {}
+  } else if (usb_arg(cmd, "data")) {
+    for (int i = 0; i < sweep_points && usb_line(0, 0, measured[0][i]); i++) {}
+  } else if ((a = usb_arg(cmd, "scan"))) {
+    if (usb_num(usb_num(usb_num(a, &v[0]), &v[1]), &v[2]) && v[0] >= FREQUENCY_MIN && v[1] <= FREQUENCY_MAX
+        && v[0] <= v[1] && v[2] >= 1 && v[2] <= 1001) usb_scan((freq_t)v[0], (freq_t)v[1], (int)v[2]);
+    else usb_puts("scan start stop points: 50000 to 6300000000 Hz, 1 to 1001 points\r\n");
+  } else if (usb_arg(cmd, "cal")) {
+    if (cal_status & CALSTAT_APPLY) {
+      char b[64], *p = b;
+      p = usb_fmt_u64(p, cal_frequency0); *p++ = ' ';
+      p = usb_fmt_u64(p, cal_frequency1); *p++ = ' ';
+      fmt_int(p, cal_sweep_points);
+      usb_puts("applied "); usb_puts(b); usb_puts("\r\n");
+    } else usb_puts("none\r\n");
+  } else if ((a = usb_arg(cmd, "lcdread"))) {
+    if (usb_num(usb_num(a, &v[0]), &v[1]) && v[0] < LCD_H && v[1] >= 1 && v[1] <= 960) {
+      lcd_read_start((int)v[0]);
+      for (int i = 0; i < (int)v[1]; i++) {
+        usb_hex(lcd_read_word(), 4);
+        if ((i & 15) == 15) usb_puts("\r\n");
+      }
+      usb_puts("\r\n");
+    } else usb_puts("lcdread row words\r\n");
+  } else usb_puts("Commands: version, capture [rle], key l|m|r [long], touch x y, release, sweep,\r\n"
+                  "frequencies, data, scan start stop points, cal, lcdread row words\r\n");
+  usb_puts("ch> ");
+  busy = 0;
+}
+static void fv3_usb_line(int y) {           // how far the computer got with the serial port
+  static uint8_t shown = 0xFE;
+  uint8_t s = usb_progress();
+  if (s == shown) return;
+  shown = s;
+  fill(0, y, LCD_W, 30, C_BG);
+  text(30, y, &dt_font_body, s == 0xFF ? C_BAD : s & 8 ? C_GOOD : C_MUTED, C_BG, 0,
+       s == 0xFF ? "USB: off (no crystal clock)" : s & 8 ? "USB: serial port ready" : s & 4 ? "USB: computer found, address set" :
+       s & 2 ? "USB: computer asking" : s & 1 ? "USB: computer seen" : "USB: no computer seen");
+}
+
 // Left key held at power-on: what this firmware finds on the board, with nothing to calibrate first.
 // It stays up until the middle key is pressed, and shows which keys it sees held. This is the
 // screen to photograph when something does not work. (The right key at power-on is taken: it
@@ -651,6 +872,8 @@ static int fv3_check_keys(int y) {
   static const int16_t at[3] = {140, 240, 365};
   int k = buttons();
   for (int i = 0; i < 3; i++) text(at[i], y, &dt_font_body, k & (1 << i) ? C_GOOD : C_MUTED, C_BG, 0, name[i]);
+  fv3_usb_line(y + 34);
+  usb_task(0);
   return k;
 }
 static void fv3_board_check(int rf) {
@@ -729,6 +952,9 @@ int main(void) {
   touch_init();
 #ifdef DT_FV3
   int keys0 = buttons();                    // the left key held at power-on asks for the board check
+  usb_init();                               // the one interrupt in use: nothing else is enabled or left waiting
+  REG(0xE000ED04) = (1u << 25) | (1u << 27);
+  __asm volatile ("cpsie i");
 #endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
@@ -784,5 +1010,8 @@ int main(void) {
     if (completed) redraw_request |= REDRAW_PLOT;
     redraw_request |= REDRAW_BATTERY;
     if (dt_ui_draw(redraw_request)) redraw_request = 0;
+#ifdef DT_FV3
+    usb_task(1);
+#endif
   }
 }

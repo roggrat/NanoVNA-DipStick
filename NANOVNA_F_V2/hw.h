@@ -51,6 +51,11 @@ void lcd_init(void);
 extern uint8_t lcd_id[3];      /* the screen's ID bytes (the bootloader shows them as "LCD:") */
 extern uint8_t lcd_alt;        /* 1 = right key held at power-on */
 void fill(int x, int y, int w, int h, uint16_t c);
+#ifdef DT_FV3
+uint16_t lcd_read_px(int x, int y);   /* what the screen shows at (x, y) */
+void lcd_read_start(int y);
+uint16_t lcd_read_word(void);
+#endif
 int  text_width(const dt_font_t *f, const char *s);
 /* align: 0 left, 1 centre, 2 right (x is the right edge) */
 void text(int x, int y, const dt_font_t *f, uint16_t fg, uint16_t bg, int align, const char *s);
