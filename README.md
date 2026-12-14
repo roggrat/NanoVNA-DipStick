@@ -23,6 +23,20 @@ synthesizers and screen ID 008000. No LMX-type unit and no other screen type has
 
 These are the pixels the unit's panel holds, read back by the `capture` command.
 
+The band groups, and Multi-band Scan in five of them. One antenna (for 23 cm) was connected, so
+most bands read HIGH:
+
+| Band groups | HF | VHF / UHF |
+|---|---|---|
+| ![Band groups](screenshots/unit-band-groups.png) | ![HF](screenshots/unit-scan-hf.png) | ![VHF / UHF](screenshots/unit-scan-vhf-uhf.png) |
+
+| LoRa / ISM | Other services | Wi-Fi / Microwave |
+|---|---|---|
+| ![LoRa / ISM](screenshots/unit-scan-lora.png) | ![Other services](screenshots/unit-scan-services.png) | ![Wi-Fi / Microwave](screenshots/unit-scan-wifi-microwave.png) |
+
+Known flaw, visible above: on rows with a long name and range, the range text runs under the
+signal squares.
+
 ## The companion app
 
 Connected to the unit: its screen on the left (click it to touch, or use the key buttons), a scan
