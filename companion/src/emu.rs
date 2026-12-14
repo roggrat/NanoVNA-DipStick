@@ -841,7 +841,7 @@ mod tests {
             assert_eq!(info.synthesizers, "MAX type");
         }
         // a new board first asks for the touch calibration; any key skips it
-        let mut watch = |dev: &mut Device, ms: u64| {
+        let watch = |dev: &mut Device, ms: u64| {
             let t = Instant::now();
             while t.elapsed() < Duration::from_millis(ms) {
                 dev.capture().unwrap();

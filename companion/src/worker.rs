@@ -388,4 +388,44 @@ mod tests {
             }
         }
     }
+
+    /// With a unit plugged in, on its Antenna Check screen:
+    /// `cargo test --release real_unit -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_unit() {
+        let (mut dev, port, info) = connect(&Target::Auto).unwrap();
+        println!("{port}: {info:?}");
+        let settle = || std::thread::sleep(Duration::from_millis(1500));
+        let t = Instant::now();
+        let start = dev.capture().unwrap();
+        println!("screen read in {:?}", t.elapsed());
+        let cal = dev.calibration().unwrap();
+        println!("calibration: {cal}");
+        for (f0, f1, n) in [(1_240_000_000, 1_300_000_000, 101), (50_000, 6_300_000_000, 201), (1_296_000_000, 1_296_000_000, 1)] {
+            let t = Instant::now();
+            let p = dev.scan(f0, f1, n).unwrap();
+            let best = p.iter().map(Point::swr).fold(f64::INFINITY, f64::min);
+            println!("scan {f0} to {f1}: {} points in {:?}, best SWR {best:.2}", p.len(), t.elapsed());
+            assert!(p[0].f == f0 as f64 && p[p.len() - 1].f == f1 as f64);
+        }
+        println!("the screen's own sweep: {} points", dev.screen_sweep().unwrap().len());
+        dev.touch(432, 752).unwrap(); // MENU
+        dev.release().unwrap();
+        settle();
+        let menu = dev.capture().unwrap();
+        assert_ne!(start, menu, "touch did nothing");
+        dev.key('l', false).unwrap();
+        settle();
+        let moved = dev.capture().unwrap();
+        assert_ne!(menu, moved, "the left key did nothing");
+        dev.key('r', false).unwrap();
+        settle();
+        let back = dev.capture().unwrap();
+        println!("left then right key: {} pixels differ from the menu before", menu.chunks(4).zip(back.chunks(4)).filter(|(a, b)| a != b).count());
+        dev.key('m', false).unwrap();
+        settle();
+        assert_ne!(back, dev.capture().unwrap(), "the middle key did nothing");
+        assert_eq!(dev.calibration().unwrap(), cal);
+    }
 }
