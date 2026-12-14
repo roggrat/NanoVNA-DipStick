@@ -867,10 +867,15 @@ static void fv3_usb_line(int y) {           // how far the computer got with the
 // screen to photograph when something does not work. (The right key at power-on is taken: it
 // picks the second register set for screens that answer 00 80 00.)
 #define FV3_CHECK_HZ {100000u, 10000000u, 145000000u, 1000000000u, 2450000000u, 5800000000ull}
+static int fv3_keys(void) {                 // the unit's own keys, or one sent by the computer
+  int b = get_buttons();
+  if ((b & usb_key) && !usb_key_seen) { usb_key_seen = 1; usb_key_until = now_ms() + usb_key_hold; }
+  return (b & BUTTON_DOWN ? BTN_LEFT : 0) | (b & BUTTON_PUSH ? BTN_MID : 0) | (b & BUTTON_UP ? BTN_RIGHT : 0);
+}
 static int fv3_check_keys(int y) {
   static const char *const name[3] = {"left PC9", "middle PC8", "right PC7"};
   static const int16_t at[3] = {140, 240, 365};
-  int k = buttons();
+  int k = fv3_keys();
   for (int i = 0; i < 3; i++) text(at[i], y, &dt_font_body, k & (1 << i) ? C_GOOD : C_MUTED, C_BG, 0, name[i]);
   fv3_usb_line(y + 34);
   usb_task(0);
@@ -935,7 +940,7 @@ static void fv3_board_check(int rf) {
       delay_ms(20);
     }
   }
-  while (buttons() & BTN_MID) delay_ms(10);
+  while (fv3_keys() & BTN_MID) delay_ms(10);
   delay_ms(50);
   fill(0, 0, LCD_W, LCD_H, C_BG);
 #undef LINE
