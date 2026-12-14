@@ -212,7 +212,7 @@ row when there is no room. Seen fixed on the same unit.
 Seen on the same unit.
 
 **V0.7.3** lets keys sent by the computer work on the board check screen, so the
-middle key can leave it from there too.
+middle key can leave it from there too. Seen on the same unit.
 
 **V0.7 has run on one unit: Rev.B, MAX-type synthesizers, screen ID 008000.**
 No LMX-type unit has run it, and no unit with another screen type. It is V0.6

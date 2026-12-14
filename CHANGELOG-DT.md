@@ -1,6 +1,6 @@
 # Dude Tested firmware changelog
 
-## DipStick for the NanoVNA-F V3, V0.7.3 (fork build, checked in the emulator)
+## DipStick for the NanoVNA-F V3, V0.7.3 (fork build, run on one MAX-type unit)
 - Board check: keys sent by the computer work there too, so the companion app's
   Middle button leaves the screen. Before, only the unit's own keys did.
 
