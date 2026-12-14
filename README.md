@@ -4,7 +4,7 @@ This is a fork of [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDud
 the easy antenna-analyzer firmware for NanoVNAs. This fork's `main` carries work on the
 **SYSJOINT NanoVNA-F V3** that is not upstream yet:
 
-- **Firmware V0.7** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
+- **Firmware V0.7.1** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
   serial port for screen capture and control from a computer.
 - **DipStick Companion**, a desktop program (Rust; Windows, macOS, Linux) that shows the unit's
   screen, presses its keys and touch screen, and runs sweeps over USB.
@@ -23,7 +23,7 @@ synthesizers and screen ID 008000. No LMX-type unit and no other screen type has
 
 These are the pixels the unit's panel holds, read back by the `capture` command.
 
-The band groups, and Multi-band Scan in five of them. One antenna (for 23 cm) was connected, so
+The band groups, and Multi-band Scan in six of them. One antenna (for 23 cm) was connected, so
 most bands read HIGH:
 
 | Band groups | HF | VHF / UHF |
@@ -34,8 +34,12 @@ most bands read HIGH:
 |---|---|---|
 | ![LoRa / ISM](screenshots/unit-scan-lora.png) | ![Other services](screenshots/unit-scan-services.png) | ![Wi-Fi / Microwave](screenshots/unit-scan-wifi-microwave.png) |
 
-Known flaw, visible above: on rows with a long name and range, the range text runs under the
-signal squares.
+| LTE / Cellular |
+|---|
+| ![LTE / Cellular](screenshots/unit-scan-lte.png) |
+
+The scan pictures were taken with V0.7.1, stepping through the groups from the computer with the
+`touch` command.
 
 ## The companion app
 
@@ -61,7 +65,7 @@ Windows and Linux the code type-checks but has not been run.
 
 ## Installing the firmware
 
-Download `NanoVNA-FV3_DipStick-V0.7.bin` from this fork's
+Download `NanoVNA-FV3_DipStick-V0.7.1.bin` from this fork's
 [Releases](../../releases), then follow the F V3 steps in
 [NANOVNA_F_V2/README.md](NANOVNA_F_V2/README.md#nanovna-f-v3-experimental-build): rename it to `update.bin`, hold the
 middle key while switching on, copy it to the drive that appears, and switch off and on. The
@@ -86,7 +90,7 @@ History is in [CHANGELOG-DT.md](CHANGELOG-DT.md).
 |---|---|---|
 | Install, start, measure, calibrate (V0.6) | Yes | Emulator against the stock firmware, both board types |
 | USB port, both captures, keys, scans | Yes | Emulator with a USB controller model, both board types |
-| `touch` from the computer | Not yet | Emulator only |
+| `touch` from the computer | Yes (V0.7.1) | Emulator, both board types |
 | LMX-type boards, other screen types | No | Emulator only |
 | Companion app | macOS, with the unit | 19 tests; type-checked for Windows and Linux |
 
@@ -102,7 +106,7 @@ The F V2, F V2 Rev.C and original NanoVNA-F images build byte for byte as upstre
     make -C NANOVNA_F_V2 V3=1
 
 with the Arm GNU toolchain (`arm-none-eabi-gcc`) on the path. The image is
-`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.bin`.
+`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.1.bin`.
 
 Licence and credits are upstream's: see [README-DipStick.md](README-DipStick.md) and
 [LICENSE](LICENSE).
