@@ -1,10 +1,12 @@
 //! The thread that owns the port. The window sends it requests and gets events back, so a slow
 //! unit never freezes the window.
 
+use crate::emu::{self, Emu, Setup};
 use crate::protocol::{Device, Error, Info, SerialLink};
 use crate::rf::Point;
 use crate::sim::SimUnit;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -13,8 +15,46 @@ pub enum Target {
     /// The first port that answers as DipStick.
     Auto,
     Port(String),
-    /// The simulated unit.
+    /// The made-up unit, with an example antenna on it.
     Demo,
+    /// A simulated board running real firmware.
+    Board(Firmware, Setup),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Firmware {
+    BuiltIn,
+    File(PathBuf),
+}
+
+impl Firmware {
+    pub fn name(&self) -> String {
+        match self {
+            Firmware::BuiltIn => emu::BUILT_IN_NAME.into(),
+            Firmware::File(p) => p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+fn switch_on(firmware: &Firmware, setup: &Setup) -> Result<(Device, String, Info), String> {
+    let name = firmware.name();
+    let emu = match firmware {
+        Firmware::BuiltIn => Emu::new(emu::BUILT_IN, &name, setup)?,
+        Firmware::File(p) => {
+            let size = std::fs::metadata(p).map_err(|e| format!("{name}: {e}"))?.len();
+            if size > 0x10_0000 {
+                return Err(format!("{name} is too large to be a firmware file."));
+            }
+            Emu::new(&std::fs::read(p).map_err(|e| format!("{name}: {e}"))?, &name, setup)?
+        }
+    };
+    let mut dev = Device::new(Box::new(emu));
+    let info = if dev.commands() {
+        dev.version().map_err(|e| format!("{name}: {e}"))?
+    } else {
+        Info { firmware: name, synthesizers: if setup.lmx { "LMX type" } else { "MAX type" }.into(), screen_id: String::new() }
+    };
+    Ok((dev, "simulated board".into(), info))
 }
 
 #[derive(Debug)]
@@ -85,6 +125,7 @@ fn connect(target: &Target) -> Result<(Device, String, Info), String> {
             let info = dev.version().map_err(|e| e.to_string())?;
             Ok((dev, "simulated unit".into(), info))
         }
+        Target::Board(firmware, setup) => switch_on(firmware, setup),
         Target::Port(p) => open(p).map(|(d, i)| (d, p.clone(), i)).map_err(|e| e.to_string()),
         Target::Auto => {
             let ports = candidate_ports();
@@ -113,10 +154,12 @@ pub fn run(rx: Receiver<Req>, tx: Sender<Event>, wake: impl Fn()) {
     let mut due: Option<Instant> = None; // when the next picture is wanted
     let mut again: Option<Instant> = None; // a second look after a key or a tap, for screens that take a moment
     let mut queue: VecDeque<Req> = VecDeque::new();
+    let mut shown: Vec<u8> = Vec::new(); // a simulated board's screen is sent on only when it changes
     loop {
         if queue.is_empty() {
             let next = [due, again].into_iter().flatten().min();
             let wait = match (dev.is_some(), next) {
+                (true, _) if dev.as_ref().is_some_and(Device::live) => Duration::from_millis(8),
                 (true, Some(t)) => t.saturating_duration_since(Instant::now()),
                 _ => Duration::from_millis(500),
             };
@@ -137,6 +180,7 @@ pub fn run(rx: Receiver<Req>, tx: Sender<Event>, wake: impl Fn()) {
             Some(Req::ListPorts) => send(Event::Ports(candidate_ports())),
             Some(Req::Connect(target)) => {
                 dev = None;
+                shown.clear();
                 match connect(&target) {
                     Ok((d, port, info)) => {
                         dev = Some(d);
@@ -197,13 +241,22 @@ pub fn run(rx: Receiver<Req>, tx: Sender<Event>, wake: impl Fn()) {
         // the picture, when it is time and nothing else is waiting
         if result.is_ok() && queue.is_empty() {
             let now = Instant::now();
-            let want = due.is_some_and(|t| t <= now) || again.is_some_and(|t| t <= now);
+            let live = dev.as_ref().is_some_and(Device::live);
+            let want = live || due.is_some_and(|t| t <= now) || again.is_some_and(|t| t <= now);
             if let (true, Some(d)) = (want, dev.as_mut()) {
                 if again.is_some_and(|t| t <= now) {
                     again = None;
                 }
                 let t = Instant::now();
-                result = d.capture().map(|rgba| send(Event::Screen { rgba, took: t.elapsed() }));
+                result = d.capture().map(|rgba| {
+                    if live && rgba == shown {
+                        return;
+                    }
+                    if live {
+                        shown.clone_from(&rgba);
+                    }
+                    send(Event::Screen { rgba, took: t.elapsed() })
+                });
                 due = auto.map(|a| Instant::now() + a);
             }
         }
@@ -295,6 +348,24 @@ mod tests {
         loop {
             if let Event::Sweep { source, .. } = next(&rx) {
                 assert_eq!(source, Source::Screen);
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_simulated_board_shows_its_screen_by_itself() {
+        let (tx, rx) = start();
+        tx.send(Req::Connect(Target::Board(Firmware::BuiltIn, Setup { lmx: false, held: emu::KEY_LEFT }))).unwrap();
+        let Event::Connected { info, .. } = next(&rx) else { panic!("the board did not start") };
+        assert!(info.firmware.contains("V0.7.1"), "{info:?}");
+        for _ in 0..3 {
+            assert!(matches!(next(&rx), Event::Screen { .. }));
+        }
+        tx.send(Req::Connect(Target::Board(Firmware::File("no such file.bin".into()), Setup::default()))).unwrap();
+        loop {
+            if let Event::Disconnected(Some(why)) = next(&rx) {
+                assert!(why.contains("no such file.bin"), "{why}");
                 break;
             }
         }

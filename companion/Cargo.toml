@@ -1,11 +1,13 @@
 [package]
 name = "dipstick-companion"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 chrono = "0.4"
 dirs = "7.0.0"
 eframe = "0.38"
 png = "0.18"
+rfd = "0.18.0"
 serialport = { version = "4.10", default-features = false }

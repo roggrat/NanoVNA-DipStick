@@ -3,6 +3,8 @@
 
 mod app;
 mod charts;
+mod cpu;
+mod emu;
 mod protocol;
 mod rf;
 mod sim;
@@ -17,16 +19,26 @@ its touch screen, and runs sweeps from the computer.
 
   dipstick-companion                 find the unit and connect
   dipstick-companion --port NAME     use this serial port (COM5, /dev/ttyACM0, /dev/cu.usbmodem1234)
-  dipstick-companion --demo          no unit: a simulated one, to look around
+  dipstick-companion --demo          no unit: a made-up one with an example antenna, to look around
+  dipstick-companion --sim [FILE]    no unit: a simulated board running this firmware file, or the
+                                     built-in DipStick V0.7.1
+       --board-check                 ... with the left key held at power-on
+       --lmx                         ... with LMX2572 synthesizers instead of MAX2871
   dipstick-companion --ports         list the serial ports that might be the unit, and stop
 ";
 
 fn main() -> eframe::Result {
-    let mut options = app::Options { demo: false, port: None, screenshot: None, chart: charts::Kind::Swr };
-    let mut args = std::env::args().skip(1);
+    let mut options = app::Options { demo: false, sim: None, lmx: false, board_check: false, port: None, screenshot: None, chart: charts::Kind::Swr };
+    let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--demo" => options.demo = true,
+            "--sim" => {
+                let file = args.next_if(|a| !a.starts_with("--"));
+                options.sim = Some(file.map_or(worker::Firmware::BuiltIn, |f| worker::Firmware::File(f.into())));
+            }
+            "--board-check" => options.board_check = true,
+            "--lmx" => options.lmx = true,
             "--port" => options.port = args.next(),
             "--screenshot" => options.screenshot = args.next().map(PathBuf::from),
             "--chart" => {

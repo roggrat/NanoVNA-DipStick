@@ -10,6 +10,8 @@ unit's USB cable it:
 - reads the sweep the unit's own screen is running;
 - saves sweeps as CSV or Touchstone (.s1p).
 
+- runs firmware files on a simulated board, with no unit (see below).
+
 Files are saved in a `DipStick` folder inside your Pictures folder.
 
 ## Build and run
@@ -19,7 +21,9 @@ Ubuntu: `libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
 
     cargo run --release
 
-    cargo run --release -- --demo        # no unit: a simulated one
+    cargo run --release -- --demo        # no unit: a made-up one with an example antenna
+    cargo run --release -- --sim         # no unit: a simulated board running the built-in V0.7.1
+    cargo run --release -- --sim my.bin --board-check --lmx
     cargo run --release -- --port COM5   # a named serial port
     cargo run --release -- --ports       # list likely ports
 
@@ -27,6 +31,27 @@ On Linux your user needs access to the serial port (usually membership of the `d
 
 Keyboard: left and right arrows are the unit's left and right keys, Enter its middle key, Backspace
 the middle key held (back).
+
+## The simulator
+
+**Simulator** at the top right starts a simulated NanoVNA-F V3. Choose the built-in firmware or open
+a file (dropping a `.bin` on the window works too), the synthesizer type the board should have, and
+whether to switch it on normally or with the left key held, which gives the board check screen.
+
+The firmware file's own instructions run, on a Cortex-M3 interpreter (`src/cpu.rs`), and draw on a
+model of the screen (`src/emu.rs`). The buttons are the board's key pins, a click is a finger on
+its touch panel, and from V0.7 on the commands travel over a simulated USB port. Builds without a
+USB port show their screen and take keys and touches, but cannot scan.
+
+- It starts like a new unit each time, so it first asks for the touch calibration: click the three
+  yellow crosses, or press any key to skip. Nothing is kept when it is switched off.
+- There is no radio. Every receiver channel hears the same steady tone, so readings mean nothing.
+- It is for DipStick builds for the F V3. Run with V0.6, V0.7 and V0.7.1; the stock firmware and
+  builds for other models have not been tried.
+- It never writes to a real unit.
+
+The interpreter was compared with an independent emulator after every one of 12 million
+instructions of V0.7.1, on both synthesizer types, and on random instructions.
 
 ## Status
 

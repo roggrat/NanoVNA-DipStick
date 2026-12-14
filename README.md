@@ -55,6 +55,11 @@ matched antenna:
 |---|---|---|
 | ![SWR](screenshots/app-demo-swr.png) | ![Return loss](screenshots/app-demo-return-loss.png) | ![Smith chart](screenshots/app-demo-smith.png) |
 
+It can also run firmware files with no unit at all: choose **Simulator** at the top right, then the
+built-in V0.7.1 or **Open a firmware file…** (or drop a `.bin` on the window). The file's own code
+runs on a simulated F V3 board, with working keys, touch screen and USB port. There is no radio
+in it, so its readings mean nothing.
+
 Build and run it (needs [Rust](https://rustup.rs)):
 
     cd companion
@@ -62,6 +67,24 @@ Build and run it (needs [Rust](https://rustup.rs)):
 
 More in [companion/README.md](companion/README.md). It has been built and run on macOS only; for
 Windows and Linux the code type-checks but has not been run.
+
+## Board check
+
+A screen that tests the hardware without needing a calibration: the synthesizer type, the screen
+ID, both Si5351 chips, the receiver, the signal level at six frequencies, the keys and the USB port.
+
+1. Switch the unit off.
+2. Hold the **left key** and switch on. Let go when the board check appears.
+3. Press the **middle key** to leave it and carry on to the normal start screen.
+
+(The other two keys do something else at power-on: the middle key is the bootloader's update mode,
+and the right key picks the second register set for the screen.)
+
+It also runs in the companion app's simulator: **Simulator**, then **Switch on with the left key
+held (board check)**. The picture is from there. The simulated receiver hears one steady tone, so
+every level reads the same; on a real unit they differ from row to row.
+
+![Board check in the simulator](screenshots/app-simulator-board-check.png)
 
 ## Installing the firmware
 
@@ -92,7 +115,7 @@ History is in [CHANGELOG-DT.md](CHANGELOG-DT.md).
 | USB port, both captures, keys, scans | Yes | Emulator with a USB controller model, both board types |
 | `touch` from the computer | Yes (V0.7.1) | Emulator, both board types |
 | LMX-type boards, other screen types | No | Emulator only |
-| Companion app | macOS, with the unit | 19 tests; type-checked for Windows and Linux |
+| Companion app | macOS, with the unit | 29 tests; type-checked for Windows and Linux |
 
 The F V2, F V2 Rev.C and original NanoVNA-F images build byte for byte as upstream's do.
 

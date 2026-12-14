@@ -1,9 +1,10 @@
 //! The window.
 
 use crate::charts::{self, ACCENT, BAD, GOOD, Kind, MUTED};
+use crate::emu::{KEY_LEFT, Setup};
 use crate::protocol::{self, H, Info, W};
 use crate::rf::{self, Point};
-use crate::worker::{self, Event, Req, Source, Target};
+use crate::worker::{self, Event, Firmware, Req, Source, Target};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, vec2};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -12,10 +13,22 @@ use std::time::{Duration, Instant};
 
 pub struct Options {
     pub demo: bool,
+    /// Start a simulated board with this firmware.
+    pub sim: Option<Firmware>,
+    pub lmx: bool,
+    pub board_check: bool,
     pub port: Option<String>,
     /// Save a picture of the window here once it has something to show, then quit (for checking the program).
     pub screenshot: Option<PathBuf>,
     pub chart: Kind,
+}
+
+/// What to connect to instead of a unit.
+#[derive(Clone, Copy, PartialEq)]
+enum Sim {
+    No,
+    Antenna,
+    Board,
 }
 
 enum Conn {
@@ -47,7 +60,12 @@ pub struct App {
     conn: Conn,
     ports: Vec<String>,
     chosen: Option<String>,
-    demo: bool,
+    simulate: Sim,
+    /// Firmware for the simulated board, and the files opened so far.
+    firmware: Firmware,
+    files: Vec<PathBuf>,
+    lmx: bool,
+    board_check: bool,
 
     screen: Option<TextureHandle>,
     screen_rgba: Vec<u8>,
@@ -96,7 +114,20 @@ impl App {
             conn: Conn::Off,
             ports: Vec::new(),
             chosen: options.port.clone(),
-            demo: options.demo,
+            simulate: if options.sim.is_some() {
+                Sim::Board
+            } else if options.demo {
+                Sim::Antenna
+            } else {
+                Sim::No
+            },
+            files: match &options.sim {
+                Some(Firmware::File(p)) => vec![p.clone()],
+                _ => Vec::new(),
+            },
+            firmware: options.sim.unwrap_or(Firmware::BuiltIn),
+            lmx: options.lmx,
+            board_check: options.board_check,
             screen: None,
             screen_rgba: Vec::new(),
             screen_took: None,
@@ -125,7 +156,7 @@ impl App {
         };
         app.send(Req::ListPorts);
         app.connect();
-        if app.shot.is_some() {
+        if app.shot.is_some() && app.simulate != Sim::Board {
             app.start_sweep(); // so the picture has a chart in it
         }
         app
@@ -140,11 +171,85 @@ impl App {
     }
 
     fn connect(&mut self) {
-        let target = if self.demo { Target::Demo } else { self.chosen.clone().map_or(Target::Auto, Target::Port) };
+        let target = match self.simulate {
+            Sim::No => self.chosen.clone().map_or(Target::Auto, Target::Port),
+            Sim::Antenna => Target::Demo,
+            Sim::Board => Target::Board(self.firmware.clone(), Setup { lmx: self.lmx, held: if self.board_check { KEY_LEFT } else { 0 } }),
+        };
+        self.sweep.clear();
+        self.pinned = None;
+        self.waiting = false;
+        self.screen = None;
         self.conn = Conn::Connecting;
         self.message = None;
         self.send(Req::Connect(target));
         self.send(Req::Auto(self.auto.then(|| Duration::from_secs_f32(self.auto_secs))));
+    }
+
+    /// Switch a simulated board on, or off and on again.
+    fn switch_on(&mut self, board_check: bool) {
+        self.simulate = Sim::Board;
+        self.board_check = board_check;
+        self.connect();
+    }
+
+    fn load_firmware(&mut self, path: PathBuf) {
+        self.files.retain(|p| *p != path);
+        self.files.insert(0, path.clone());
+        self.files.truncate(8);
+        self.firmware = Firmware::File(path);
+        self.switch_on(false);
+    }
+
+    fn open_firmware(&mut self) {
+        let picked = rfd::FileDialog::new().set_title("Firmware for the simulated NanoVNA-F V3").add_filter("Firmware", &["bin"]).add_filter("All files", &["*"]).pick_file();
+        if let Some(p) = picked {
+            self.load_firmware(p);
+        }
+    }
+
+    /// The simulated board's firmware, synthesizers and power switch.
+    fn board_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(290.0);
+        ui.label(RichText::new("Simulated board, running firmware").color(MUTED));
+        let mut pick = None;
+        for f in std::iter::once(Firmware::BuiltIn).chain(self.files.iter().cloned().map(Firmware::File)) {
+            let r = ui.radio(self.firmware == f, f.name());
+            let r = if let Firmware::File(p) = &f { r.on_hover_text(p.display().to_string()) } else { r };
+            if r.clicked() {
+                pick = Some(f);
+            }
+        }
+        if let Some(f) = pick {
+            self.firmware = f;
+            self.switch_on(false);
+            ui.close();
+        }
+        if ui.button("Open a firmware file…").clicked() {
+            ui.close();
+            self.open_firmware();
+        }
+        ui.separator();
+        ui.label(RichText::new("Synthesizers on the board").color(MUTED));
+        ui.horizontal(|ui| {
+            for (name, lmx) in [("MAX2871", false), ("LMX2572", true)] {
+                if ui.radio(self.lmx == lmx, name).clicked() && self.lmx != lmx {
+                    self.lmx = lmx;
+                    if self.simulate == Sim::Board && self.connected() {
+                        self.switch_on(self.board_check);
+                    }
+                }
+            }
+        });
+        ui.separator();
+        if ui.button("Switch on").clicked() {
+            self.switch_on(false);
+            ui.close();
+        }
+        if ui.button("Switch on with the left key held (board check)").clicked() {
+            self.switch_on(true);
+            ui.close();
+        }
     }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -266,13 +371,16 @@ impl App {
             ui.add_space(14.0);
             match &self.conn {
                 Conn::On { port, info } => {
+                    let (port, info) = (port.clone(), info.clone());
                     ui.label(RichText::new("●").color(GOOD));
-                    ui.label(&info.firmware);
+                    ui.label(info.firmware.clone());
                     ui.label(RichText::new(format!("{}  ·  {port}", info.synthesizers)).color(MUTED));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Disconnect").clicked() {
-                            self.demo = false;
                             self.send(Req::Disconnect);
+                        }
+                        if self.simulate == Sim::Board {
+                            ui.menu_button("Simulator  ⏷", |ui| self.board_menu(ui));
                         }
                     });
                 }
@@ -284,12 +392,17 @@ impl App {
                     ui.label(RichText::new("●").color(Color32::from_gray(90)));
                     ui.label("Not connected");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Try without a unit").on_hover_text("Connects to a simulated unit, to look around the program.").clicked() {
-                            self.demo = true;
-                            self.connect();
-                        }
+                        ui.menu_button("Simulator  ⏷", |ui| {
+                            if ui.button("Example antenna").on_hover_text("A made-up unit with believable sweeps, to look around the program.").clicked() {
+                                self.simulate = Sim::Antenna;
+                                self.connect();
+                                ui.close();
+                            }
+                            ui.separator();
+                            self.board_menu(ui);
+                        });
                         if ui.add(egui::Button::new(RichText::new("Connect").color(Color32::BLACK)).fill(ACCENT)).clicked() {
-                            self.demo = false;
+                            self.simulate = Sim::No;
                             self.connect();
                         }
                         let shown = self.chosen.clone().unwrap_or_else(|| "Find the unit automatically".into());
@@ -311,6 +424,9 @@ impl App {
     fn status(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             match &self.message {
+                None if self.simulate == Sim::Board && self.connected() => {
+                    ui.label(RichText::new("Simulated board: its readings mean nothing. It starts like a new one: click the yellow crosses, or press any key to skip them.").color(Color32::from_gray(150)));
+                }
                 Some((text, error)) => {
                     ui.label(RichText::new(text).color(if *error { BAD } else { Color32::from_gray(210) }));
                 }
@@ -402,7 +518,7 @@ impl App {
                     self.send(Req::Auto(self.auto.then(|| Duration::from_secs_f32(self.auto_secs))));
                 }
             });
-            if let Some(t) = self.screen_took {
+            if let Some(t) = self.screen_took.filter(|_| self.simulate != Sim::Board) {
                 ui.label(RichText::new(format!("Reading the screen takes {:.1} s; the unit pauses its sweep meanwhile.", t.as_secs_f32())).small().color(Color32::from_gray(120)));
             }
         });
@@ -585,10 +701,11 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(50));
         let failed = matches!(self.message, Some((_, true)));
-        if self.screen.is_some() && !self.sweep.is_empty() || failed {
+        let board = self.simulate == Sim::Board;
+        if self.screen.is_some() && (board || !self.sweep.is_empty()) || failed {
             self.ready_since.get_or_insert_with(Instant::now);
         }
-        let ready = self.ready_since.is_some_and(|t| t.elapsed() > Duration::from_millis(600));
+        let ready = self.ready_since.is_some_and(|t| t.elapsed() > Duration::from_millis(if board { 5000 } else { 600 }));
         if ready && self.shot_asked.is_none() {
             self.shot_asked = Some(Instant::now());
             let done = self.shot_done.clone();
@@ -612,6 +729,11 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.events(&ctx);
         self.keys(&ctx);
+        // a firmware file dropped on the window runs in the simulator
+        let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(path) = dropped {
+            self.load_firmware(path);
+        }
         egui::Panel::top("top").frame(bar()).show(ui, |ui| self.top(ui));
         egui::Panel::bottom("status").frame(bar()).show(ui, |ui| self.status(ui));
         egui::Panel::left("unit").resizable(true).default_size(392.0).size_range(300.0..=620.0).frame(pane()).show(ui, |ui| self.unit(ui));

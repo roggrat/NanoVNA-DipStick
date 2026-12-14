@@ -9,11 +9,32 @@ pub const W: usize = 480;
 pub const H: usize = 800;
 const PROMPT: &[u8] = b"ch> ";
 
-/// The wire: a serial port, or the simulated unit.
-pub trait Link: Send {
+/// The wire: a serial port, the made-up unit, or a simulated board running real firmware.
+pub trait Link {
     fn write_all(&mut self, data: &[u8]) -> io::Result<()>;
     /// Whatever has arrived, up to the buffer's size. `Ok(0)` when nothing came in a short while.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
+    /// The screen's pixels, where they can be had without asking the firmware (a simulated board).
+    fn frame(&mut self) -> Option<io::Result<Vec<u16>>> {
+        None
+    }
+    /// Whether `frame` gives anything.
+    fn live(&self) -> bool {
+        false
+    }
+    /// Press a key on the board itself. `false` where that cannot be done: send the command.
+    fn press(&mut self, _key: char, _long: bool) -> bool {
+        false
+    }
+    /// Put a finger on the board's touch panel, or lift it. `false` as for `press`.
+    fn finger(&mut self, _at: Option<(u16, u16)>) -> bool {
+        false
+    }
+    /// Whether the firmware answers commands. A simulated board running a build with no USB port
+    /// has a screen and keys and nothing else.
+    fn commands(&self) -> bool {
+        true
+    }
 }
 
 pub struct SerialLink(Box<dyn serialport::SerialPort>);
@@ -117,8 +138,21 @@ impl Device {
         Ok(n > 0)
     }
 
+    /// Whether the screen comes straight from a simulated board, so it can be shown as it changes.
+    pub fn live(&self) -> bool {
+        self.link.live()
+    }
+
+    /// Whether the firmware answers commands at all.
+    pub fn commands(&self) -> bool {
+        self.link.commands()
+    }
+
     /// Throw away whatever the unit is still sending, and leave it at its prompt.
     pub fn sync(&mut self) -> Result<(), Error> {
+        if !self.link.commands() {
+            return Ok(());
+        }
         self.link.write_all(b"\r")?;
         let mut last = Instant::now();
         let start = last;
@@ -132,6 +166,9 @@ impl Device {
     }
 
     fn send(&mut self, line: &str) -> Result<(), Error> {
+        if !self.link.commands() {
+            return Err(Error::Protocol("This firmware has no USB port (that came with V0.7), so only its screen and keys work here.".into()));
+        }
         self.link.write_all(format!("{line}\r").as_bytes())?;
         // the unit starts its answer by repeating the line
         let echo = format!("{line}\r\n").into_bytes();
@@ -175,6 +212,9 @@ impl Device {
 
     /// The screen, as 480 x 800 pixels of red, green, blue, alpha.
     pub fn capture(&mut self) -> Result<Vec<u8>, Error> {
+        if let Some(fb) = self.link.frame() {
+            return Ok(fb?.into_iter().flat_map(rgb565).collect());
+        }
         self.send("capture rle")?;
         let mut rgba = Vec::with_capacity(W * H * 4);
         let mut at = 0;
@@ -224,15 +264,24 @@ impl Device {
 
     /// `l`, `m` or `r`; `long` holds it 0.8 s.
     pub fn key(&mut self, key: char, long: bool) -> Result<(), Error> {
+        if self.link.press(key, long) {
+            return Ok(());
+        }
         let line = if long { format!("key {key} long") } else { format!("key {key}") };
         self.expect_empty(&line)
     }
 
     pub fn touch(&mut self, x: u16, y: u16) -> Result<(), Error> {
+        if self.link.finger(Some((x, y))) {
+            return Ok(());
+        }
         self.expect_empty(&format!("touch {x} {y}"))
     }
 
     pub fn release(&mut self) -> Result<(), Error> {
+        if self.link.finger(None) {
+            return Ok(());
+        }
         self.expect_empty("release")
     }
 
