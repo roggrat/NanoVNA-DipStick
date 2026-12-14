@@ -1,5 +1,10 @@
 # Dude Tested firmware changelog
 
+## DipStick for the NanoVNA-F V3, V0.7.1 (fork build, run on one MAX-type unit)
+- Multi-band Scan: a row's frequency range no longer runs under its signal
+  squares; it is left off when the squares need the room. There since V0.6.
+- `touch` from a computer has now worked on the unit.
+
 ## DipStick for the NanoVNA-F V3, V0.7 (fork build, run on one MAX-type unit)
 - **USB serial port** while DipStick runs (0483:5740). New `usb.c`: the F103-style
   device controller driven directly, CDC ACM, the build's one interrupt.
@@ -13,7 +18,7 @@
   original F images build byte for byte as before.
 - Checked in an emulator with a USB controller model on both board types, then
   on one Rev.B unit (MAX-type, screen ID 008000): port, capture, keys and scans
-  work. `touch` not yet tried on hardware.
+  work.
 
 ## DipStick for the NanoVNA-F V3, V0.6 (fork build, run on one MAX-type unit)
 - **50 kHz to 6.3 GHz**, the range of the V3's stock firmware (3 GHz before).

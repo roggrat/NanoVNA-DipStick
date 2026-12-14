@@ -312,6 +312,7 @@ static void build_list(const dt_model_t *m, int row_h) {
     if (it->sub) {
       int sx = x + dt_text_width(&dt_font_big, it->label) + 8;
       int room = r - (it->value ? dt_text_width(&dt_font_small, it->value) + 8 : 0);
+      if (it->value && it->stars) room -= 4 * 12 + 9 + 10;     // the five squares left of the value
       if (sx + dt_text_width(&dt_font_small, it->sub) <= room)
         dt_text(sx, y + (row_h - dt_font_small.height) / 2 + 2, &dt_font_small, sel ? T->accent_text : T->muted, DT_LEFT, it->sub);
     }

@@ -204,6 +204,10 @@ loads read swapped, say so: that is one of the things that could not be checked.
 
 ### V0.7: USB serial port, screen capture, control from a computer
 
+**V0.7.1** is V0.7 with one fix: in Multi-band Scan, a row with signal squares
+no longer writes its frequency range under them. The range is left off such a
+row when there is no room. Seen fixed on the same unit.
+
 **V0.7 has run on one unit: Rev.B, MAX-type synthesizers, screen ID 008000.**
 No LMX-type unit has run it, and no unit with another screen type. It is V0.6
 with a USB port added; nothing in the measuring or the screens was changed.
@@ -239,7 +243,7 @@ the other NanoVNAs. One command at a time: wait for `ch> ` before the next.
 On that unit: the port appears a few seconds after power-on, `capture` and
 `capture rle` give the same correct picture, the keys act, and scans of 101
 points (1.25 s) and of 201 points over the whole range (2.4 s) come back whole.
-`touch` has been tried in the emulator only. The clock registers it reports
+`touch` works too (tried with V0.7.1). The clock registers it reports
 (`8831640A 02000000 0000030D`) suggest its bootloader leaves USB on the chip's
 internal 48 MHz oscillator, as the stock firmware sets it; the firmware also
 sets the crystal-derived clock, for a bootloader that does not.

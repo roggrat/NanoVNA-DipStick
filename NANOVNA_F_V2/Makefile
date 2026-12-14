@@ -22,7 +22,7 @@ LDFLAGS = -T $(LD) -nostartfiles -Wl,--gc-sections -specs=nano.specs -specs=nosy
 SRCS    = dipstick.c hw.c $(RF) startup.c dt_fonts_x15.c ../vna_modules/dt_screens.c ../vna_modules/dt_gfx.c
 VERSION = V0.17
 OUT     = build/NanoVNA-$(BOARD)_DipStick-$(VERSION)
-V3VERSION = V0.7
+V3VERSION = V0.7.1
 ifeq ($(V3),1)
 DEFS   += -DDT_FV3
 LD      = link_v3.ld
