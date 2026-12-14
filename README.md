@@ -4,7 +4,7 @@ This is a fork of [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDud
 the easy antenna-analyzer firmware for NanoVNAs. This fork's `main` carries work on the
 **SYSJOINT NanoVNA-F V3** that is not upstream yet:
 
-- **Firmware V0.7.1** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
+- **Firmware V0.7.2** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
   serial port for screen capture and control from a computer.
 - **DipStick Companion**, a desktop program (Rust; Windows, macOS, Linux) that shows the unit's
   screen, presses its keys and touch screen, and runs sweeps over USB.
@@ -80,15 +80,18 @@ ID, both Si5351 chips, the receiver, the signal level at six frequencies, the ke
 (The other two keys do something else at power-on: the middle key is the bootloader's update mode,
 and the right key picks the second register set for the screen.)
 
+This is the one unit tested:
+
+![Board check on the unit](screenshots/unit-board-check.png)
+
 It also runs in the companion app's simulator: **Simulator**, then **Switch on with the left key
-held (board check)**. The picture is from there. The simulated receiver hears one steady tone, so
-every level reads the same; on a real unit they differ from row to row.
+held (board check)**. The simulated receiver hears one steady tone, so every level reads the same.
 
 ![Board check in the simulator](screenshots/app-simulator-board-check.png)
 
 ## Installing the firmware
 
-Download `NanoVNA-FV3_DipStick-V0.7.1.bin` from this fork's
+Download `NanoVNA-FV3_DipStick-V0.7.2.bin` from this fork's
 [Releases](../../releases), then follow the F V3 steps in
 [NANOVNA_F_V2/README.md](NANOVNA_F_V2/README.md#nanovna-f-v3-experimental-build): rename it to `update.bin`, hold the
 middle key while switching on, copy it to the drive that appears, and switch off and on. The
@@ -129,7 +132,7 @@ The F V2, F V2 Rev.C and original NanoVNA-F images build byte for byte as upstre
     make -C NANOVNA_F_V2 V3=1
 
 with the Arm GNU toolchain (`arm-none-eabi-gcc`) on the path. The image is
-`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.1.bin`.
+`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.2.bin`.
 
 Licence and credits are upstream's: see [README-DipStick.md](README-DipStick.md) and
 [LICENSE](LICENSE).
