@@ -1,0 +1,320 @@
+//! The thread that owns the port. The window sends it requests and gets events back, so a slow
+//! unit never freezes the window.
+
+use crate::protocol::{Device, Error, Info, SerialLink};
+use crate::rf::Point;
+use crate::sim::SimUnit;
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// The first port that answers as DipStick.
+    Auto,
+    Port(String),
+    /// The simulated unit.
+    Demo,
+}
+
+#[derive(Debug)]
+pub enum Req {
+    ListPorts,
+    Connect(Target),
+    Disconnect,
+    Key(char, bool),
+    Touch(u16, u16),
+    Release,
+    Capture,
+    /// Refresh the picture this often, or only when asked.
+    Auto(Option<Duration>),
+    Scan { f0: u64, f1: u64, n: u32 },
+    ScreenSweep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Scan,
+    Screen,
+}
+
+pub enum Event {
+    Ports(Vec<String>),
+    Connected { port: String, info: Info },
+    Disconnected(Option<String>),
+    Screen { rgba: Vec<u8>, took: Duration },
+    Sweep { points: Vec<Point>, source: Source, calibration: String, took: Duration },
+    /// Something asked for did not happen; the port is still open.
+    Failed(String),
+}
+
+/// Ports worth trying, likeliest first.
+pub fn candidate_ports() -> Vec<String> {
+    let Ok(ports) = serialport::available_ports() else { return Vec::new() };
+    let mut ours = Vec::new();
+    let mut maybe = Vec::new();
+    for p in ports {
+        let name = p.port_name;
+        if name.contains("/dev/tty.") {
+            continue; // macOS lists each port twice; the cu. one is the one to open
+        }
+        match p.port_type {
+            serialport::SerialPortType::UsbPort(u) if u.vid == 0x0483 && u.pid == 0x5740 => ours.push(name),
+            serialport::SerialPortType::UsbPort(_) => maybe.push(name),
+            serialport::SerialPortType::Unknown if name.contains("ttyACM") || name.contains("usbmodem") => ours.push(name),
+            _ => {}
+        }
+    }
+    ours.sort();
+    maybe.sort();
+    ours.extend(maybe);
+    ours
+}
+
+fn open(port: &str) -> Result<(Device, Info), Error> {
+    let mut dev = Device::new(Box::new(SerialLink::open(port)?));
+    dev.sync()?;
+    let info = dev.version()?;
+    Ok((dev, info))
+}
+
+fn connect(target: &Target) -> Result<(Device, String, Info), String> {
+    match target {
+        Target::Demo => {
+            let mut dev = Device::new(Box::new(SimUnit::new()));
+            let info = dev.version().map_err(|e| e.to_string())?;
+            Ok((dev, "simulated unit".into(), info))
+        }
+        Target::Port(p) => open(p).map(|(d, i)| (d, p.clone(), i)).map_err(|e| e.to_string()),
+        Target::Auto => {
+            let ports = candidate_ports();
+            if ports.is_empty() {
+                return Err("No USB serial port found. Is the unit on, running DipStick, and connected with a data cable?".into());
+            }
+            let mut why = Vec::new();
+            for p in &ports {
+                match open(p) {
+                    Ok((d, i)) => return Ok((d, p.clone(), i)),
+                    Err(e) => why.push(format!("{p}: {e}")),
+                }
+            }
+            Err(format!("No port answered as DipStick. {}", why.join("; ")))
+        }
+    }
+}
+
+pub fn run(rx: Receiver<Req>, tx: Sender<Event>, wake: impl Fn()) {
+    let send = |e: Event| {
+        let _ = tx.send(e);
+        wake();
+    };
+    let mut dev: Option<Device> = None;
+    let mut auto: Option<Duration> = None;
+    let mut due: Option<Instant> = None; // when the next picture is wanted
+    let mut again: Option<Instant> = None; // a second look after a key or a tap, for screens that take a moment
+    let mut queue: VecDeque<Req> = VecDeque::new();
+    loop {
+        if queue.is_empty() {
+            let next = [due, again].into_iter().flatten().min();
+            let wait = match (dev.is_some(), next) {
+                (true, Some(t)) => t.saturating_duration_since(Instant::now()),
+                _ => Duration::from_millis(500),
+            };
+            match rx.recv_timeout(wait) {
+                Ok(r) => queue.push_back(r),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        queue.extend(rx.try_iter());
+        // a finger dragged across the picture: only where it is now matters
+        while matches!((queue.front(), queue.get(1)), (Some(Req::Touch(..)), Some(Req::Touch(..)))) {
+            queue.pop_front();
+        }
+        let req = queue.pop_front();
+        let mut result: Result<(), Error> = Ok(());
+        match req {
+            Some(Req::ListPorts) => send(Event::Ports(candidate_ports())),
+            Some(Req::Connect(target)) => {
+                dev = None;
+                match connect(&target) {
+                    Ok((d, port, info)) => {
+                        dev = Some(d);
+                        due = Some(Instant::now());
+                        send(Event::Connected { port, info });
+                    }
+                    Err(e) => send(Event::Disconnected(Some(e))),
+                }
+            }
+            Some(Req::Disconnect) => {
+                dev = None;
+                queue.clear();
+                send(Event::Disconnected(None));
+            }
+            Some(Req::Auto(a)) => {
+                auto = a;
+                due = a.map(|_| Instant::now());
+            }
+            Some(req) => {
+                if let Some(d) = dev.as_mut() {
+                    let pressed = matches!(req, Req::Key(..) | Req::Touch(..) | Req::Release);
+                    result = match req {
+                        Req::Key(k, long) => d.key(k, long),
+                        Req::Touch(x, y) => d.touch(x, y),
+                        Req::Release => d.release(),
+                        Req::Capture => {
+                            due = Some(Instant::now());
+                            Ok(())
+                        }
+                        Req::Scan { f0, f1, n } => {
+                            let t = Instant::now();
+                            d.scan(f0, f1, n).map(|points| {
+                                let took = t.elapsed();
+                                let calibration = d.calibration().unwrap_or_default();
+                                send(Event::Sweep { points, source: Source::Scan, calibration, took });
+                                ()
+                            })
+                        }
+                        Req::ScreenSweep => {
+                            let t = Instant::now();
+                            d.screen_sweep().map(|points| {
+                                let took = t.elapsed();
+                                let calibration = d.calibration().unwrap_or_default();
+                                send(Event::Sweep { points, source: Source::Screen, calibration, took });
+                                ()
+                            })
+                        }
+                        _ => Ok(()),
+                    };
+                    if pressed && result.is_ok() {
+                        due = Some(Instant::now() + Duration::from_millis(120));
+                        again = Some(Instant::now() + Duration::from_millis(900));
+                    }
+                }
+            }
+            None => {}
+        }
+        // the picture, when it is time and nothing else is waiting
+        if result.is_ok() && queue.is_empty() {
+            let now = Instant::now();
+            let want = due.is_some_and(|t| t <= now) || again.is_some_and(|t| t <= now);
+            if let (true, Some(d)) = (want, dev.as_mut()) {
+                if again.is_some_and(|t| t <= now) {
+                    again = None;
+                }
+                let t = Instant::now();
+                result = d.capture().map(|rgba| send(Event::Screen { rgba, took: t.elapsed() }));
+                due = auto.map(|a| Instant::now() + a);
+            }
+        }
+        match result {
+            Ok(()) => {}
+            Err(Error::Io(e)) => {
+                dev = None;
+                queue.clear();
+                send(Event::Disconnected(Some(format!("The connection to the unit was lost ({e})."))));
+            }
+            Err(e) => {
+                // get back in step with the unit; if that fails too, the port is gone
+                let recovered = dev.as_mut().is_some_and(|d| d.sync().is_ok());
+                if recovered {
+                    send(Event::Failed(e.to_string()));
+                } else {
+                    dev = None;
+                    queue.clear();
+                    send(Event::Disconnected(Some(e.to_string())));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    fn start() -> (Sender<Req>, Receiver<Event>) {
+        let (tx, rx) = channel();
+        let (etx, erx) = channel();
+        std::thread::spawn(move || run(rx, etx, || {}));
+        (tx, erx)
+    }
+
+    fn next(rx: &Receiver<Event>) -> Event {
+        rx.recv_timeout(Duration::from_secs(10)).expect("the worker went quiet")
+    }
+
+    #[test]
+    fn connect_shows_the_screen_and_a_key_refreshes_it() {
+        let (tx, rx) = start();
+        tx.send(Req::Connect(Target::Demo)).unwrap();
+        assert!(matches!(next(&rx), Event::Connected { .. }));
+        let Event::Screen { rgba: first, .. } = next(&rx) else { panic!("no picture after connecting") };
+        tx.send(Req::Key('l', false)).unwrap();
+        let Event::Screen { rgba: second, .. } = next(&rx) else { panic!("no picture after a key") };
+        assert_ne!(first, second);
+        // and the second look a little later
+        assert!(matches!(next(&rx), Event::Screen { .. }));
+    }
+
+    #[test]
+    fn a_scan_comes_back_with_the_calibration() {
+        let (tx, rx) = start();
+        tx.send(Req::Connect(Target::Demo)).unwrap();
+        tx.send(Req::Scan { f0: 140_000_000, f1: 150_000_000, n: 21 }).unwrap();
+        loop {
+            match next(&rx) {
+                Event::Sweep { points, source, calibration, .. } => {
+                    assert_eq!((points.len(), source), (21, Source::Scan));
+                    assert!(calibration.starts_with("applied"));
+                    break;
+                }
+                Event::Failed(e) | Event::Disconnected(Some(e)) => panic!("{e}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_scan_is_reported_and_the_port_stays_open() {
+        let (tx, rx) = start();
+        tx.send(Req::Connect(Target::Demo)).unwrap();
+        tx.send(Req::Scan { f0: 10, f1: 20, n: 5 }).unwrap();
+        loop {
+            match next(&rx) {
+                Event::Failed(e) => {
+                    assert!(e.contains("refused"), "{e}");
+                    break;
+                }
+                Event::Disconnected(e) => panic!("disconnected: {e:?}"),
+                _ => {}
+            }
+        }
+        tx.send(Req::ScreenSweep).unwrap();
+        loop {
+            if let Event::Sweep { source, .. } = next(&rx) {
+                assert_eq!(source, Source::Screen);
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_keeps_only_the_latest_position() {
+        let (tx, rx) = start();
+        tx.send(Req::Connect(Target::Demo)).unwrap();
+        for i in 0..200 {
+            tx.send(Req::Touch(100 + i, 300)).unwrap();
+        }
+        tx.send(Req::Release).unwrap();
+        let t = Instant::now();
+        loop {
+            match next(&rx) {
+                Event::Screen { .. } if t.elapsed() > Duration::from_millis(50) => break,
+                Event::Failed(e) | Event::Disconnected(Some(e)) => panic!("{e}"),
+                _ => {}
+            }
+        }
+    }
+}

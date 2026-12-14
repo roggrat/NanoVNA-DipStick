@@ -1,0 +1,11 @@
+[package]
+name = "dipstick-companion"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4"
+dirs = "7.0.0"
+eframe = "0.38"
+png = "0.18"
+serialport = { version = "4.10", default-features = false }
