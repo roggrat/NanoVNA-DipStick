@@ -4,7 +4,7 @@ This is a fork of [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDud
 the easy antenna-analyzer firmware for NanoVNAs. This fork's `main` carries work on the
 **SYSJOINT NanoVNA-F V3** that is not upstream yet:
 
-- **Firmware V0.7.2** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
+- **Firmware V0.7.3** for the F V3: 50 kHz to 6.3 GHz, 43 bands, a board check screen, and a USB
   serial port for screen capture and control from a computer.
 - **DipStick Companion**, a desktop program (Rust; Windows, macOS, Linux) that shows the unit's
   screen, presses its keys and touch screen, and runs sweeps over USB.
@@ -56,7 +56,7 @@ matched antenna:
 | ![SWR](screenshots/app-demo-swr.png) | ![Return loss](screenshots/app-demo-return-loss.png) | ![Smith chart](screenshots/app-demo-smith.png) |
 
 It can also run firmware files with no unit at all: choose **Simulator** at the top right, then the
-built-in V0.7.2 or **Open a firmware file…** (or drop a `.bin` on the window). The file's own code
+built-in V0.7.3 or **Open a firmware file…** (or drop a `.bin` on the window). The file's own code
 runs on a simulated F V3 board, with working keys, touch screen and USB port. There is no radio
 in it, so its readings mean nothing.
 
@@ -91,7 +91,7 @@ held (board check)**. The simulated receiver hears one steady tone, so every lev
 
 ## Installing the firmware
 
-Download `NanoVNA-FV3_DipStick-V0.7.2.bin` from this fork's
+Download `NanoVNA-FV3_DipStick-V0.7.3.bin` from this fork's
 [Releases](../../releases), then follow the F V3 steps in
 [NANOVNA_F_V2/README.md](NANOVNA_F_V2/README.md#nanovna-f-v3-experimental-build): rename it to `update.bin`, hold the
 middle key while switching on, copy it to the drive that appears, and switch off and on. The
@@ -132,7 +132,7 @@ The F V2, F V2 Rev.C and original NanoVNA-F images build byte for byte as upstre
     make -C NANOVNA_F_V2 V3=1
 
 with the Arm GNU toolchain (`arm-none-eabi-gcc`) on the path. The image is
-`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.2.bin`.
+`NANOVNA_F_V2/build/NanoVNA-FV3_DipStick-V0.7.3.bin`.
 
 Licence and credits are upstream's: see [README-DipStick.md](README-DipStick.md) and
 [LICENSE](LICENSE).

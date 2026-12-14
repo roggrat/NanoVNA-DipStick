@@ -358,7 +358,7 @@ mod tests {
         let (tx, rx) = start();
         tx.send(Req::Connect(Target::Board(Firmware::BuiltIn, Setup { lmx: false, held: emu::KEY_LEFT }))).unwrap();
         let Event::Connected { info, .. } = next(&rx) else { panic!("the board did not start") };
-        assert!(info.firmware.contains("V0.7.2"), "{info:?}");
+        assert!(info.firmware.contains("V0.7.3"), "{info:?}");
         for _ in 0..3 {
             assert!(matches!(next(&rx), Event::Screen { .. }));
         }

@@ -39,8 +39,8 @@ const STALL: u32 = 1;
 const NAK: u32 = 2;
 
 /// The firmware that comes with the program.
-pub const BUILT_IN: &[u8] = include_bytes!("../assets/NanoVNA-FV3_DipStick-V0.7.2.bin");
-pub const BUILT_IN_NAME: &str = "DipStick V0.7.2 (built in)";
+pub const BUILT_IN: &[u8] = include_bytes!("../assets/NanoVNA-FV3_DipStick-V0.7.3.bin");
+pub const BUILT_IN_NAME: &str = "DipStick V0.7.3 (built in)";
 
 pub const KEY_RIGHT: u32 = 1; // PC7
 pub const KEY_MIDDLE: u32 = 2; // PC8
@@ -902,6 +902,30 @@ mod tests {
         }
         assert!(lit(&check) > 5_000);
         assert_ne!(plain.screen(), check.screen());
+    }
+
+    #[test]
+    fn keys_from_the_computer_work_on_the_board_check() {
+        let emu = Emu::new(&firmware(), "test", &Setup { lmx: false, held: KEY_LEFT }).unwrap();
+        if !emu.commands() {
+            return;
+        }
+        let mut dev = Device::new(Box::new(emu));
+        let watch = |dev: &mut Device| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_millis(2500) {
+                dev.capture().unwrap();
+            }
+            dev.capture().unwrap()
+        };
+        let pixels = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b).count();
+        let check = watch(&mut dev);
+        for key in ['l', 'r'] {
+            dev.text(&format!("key {key}")).unwrap(); // the command a real unit gets; key() would work the simulated pins
+            assert!(pixels(&check, &watch(&mut dev)) < 2000, "the {key} key left the board check");
+        }
+        dev.text("key m").unwrap();
+        assert!(pixels(&check, &watch(&mut dev)) > 5000, "the middle key did not leave the board check");
     }
 
     /// Writes what the simulated board draws, for a look: `EMU_SHOTS=folder`.

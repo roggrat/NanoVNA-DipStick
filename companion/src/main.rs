@@ -21,7 +21,7 @@ its touch screen, and runs sweeps from the computer.
   dipstick-companion --port NAME     use this serial port (COM5, /dev/ttyACM0, /dev/cu.usbmodem1234)
   dipstick-companion --demo          no unit: a made-up one with an example antenna, to look around
   dipstick-companion --sim [FILE]    no unit: a simulated board running this firmware file, or the
-                                     built-in DipStick V0.7.2
+                                     built-in DipStick V0.7.3
        --board-check                 ... with the left key held at power-on
        --lmx                         ... with LMX2572 synthesizers instead of MAX2871
   dipstick-companion --ports         list the serial ports that might be the unit, and stop
